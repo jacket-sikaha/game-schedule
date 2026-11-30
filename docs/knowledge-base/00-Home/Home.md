@@ -11,11 +11,15 @@ tags:
 
 ## 内容地图
 
+- [[00-Home/project-map|项目地图]]
 - [[01-Engineering/Engineering|工程实践]]
 - [[02-Research/Research|调研结论]]
 
 ## 重点文档
 
+- [[00-Home/project-map|项目地图：系统与学习路径]]
+- [[01-Engineering/system-overview|系统架构与数据链路]]
+- [[01-Engineering/operations-runbook|运行与排障手册]]
 - [[01-Engineering/vitest-integration-summary|Vitest 接入总结]]
 - [[02-Research/ical-feasibility|iCal 订阅可行性分析]]
 - [[02-Research/nte-announcement-sources|异环公告数据源调研]]
@@ -28,6 +32,7 @@ tags:
 ## 使用约定
 
 1. 知识库统一放在 `docs/knowledge-base`。
-2. 工程实践放入 `01-Engineering`，调研结论放入 `02-Research`。
+2. 项目全貌放入 `00-Home`，工程实践放入 `01-Engineering`，调研结论放入 `02-Research`。
 3. 原始数据、复现脚本和验证产物继续留在 `docs/research`，文档需要引用时写相对路径。
 4. 新文档建议包含 frontmatter：`title`、`tags`、`created`、`updated`。
+5. 先更新入口和索引，再新增散落笔记，避免知识库变成无导航的文件夹。
