@@ -39,7 +39,21 @@ const fetchJson = async (gameKey) => {
 				signal: AbortSignal.timeout(upstreamTimeoutMs),
 			});
 			if (!response.ok) {
-				const error = new Error(`GET ${url} failed: ${response.status}`);
+				const contentType = response.headers.get('content-type') ?? 'unknown';
+				const retryAfter = response.headers.get('retry-after');
+				const body = (await response.text().catch(() => ''))
+					.replace(/\s+/g, ' ')
+					.trim()
+					.slice(0, 800);
+				const details = [
+					`GET ${url} failed: ${response.status}`,
+					`content-type=${contentType}`,
+					retryAfter ? `retry-after=${retryAfter}` : '',
+					body ? `body=${body}` : '',
+				]
+					.filter(Boolean)
+					.join(' | ');
+				const error = new Error(details);
 				error.status = response.status;
 				error.retryable = response.status === 429 || response.status >= 500;
 				throw error;

@@ -54,6 +54,12 @@ router
 	.get('/genshin', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
 			const response = await fetch(env.VITE_GENSHIN_API);
+			if (!response.ok) {
+				const body = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 800);
+				throw new Error(
+					`Genshin upstream failed: ${response.status}${body ? ` | body=${body}` : ''}`,
+				);
+			}
 			const genshin: any = await response.json();
 			const data = genshin.data?.list.find((item: { type_id: number }) => item.type_id === 1);
 			return data;
