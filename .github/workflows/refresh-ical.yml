@@ -3,8 +3,8 @@ name: Refresh iCal Snapshots
 on:
   schedule:
     # GitHub Actions uses UTC. The cadence is every 3 hours.
-    # 避开整点，UTC 每 3 小时运行一次
-    - cron: '17 */3 * * *'
+    # 避开整点，UTC 每 2 小时运行一次
+    - cron: '7 */2 * * *'
   workflow_dispatch:
 
 concurrency:
