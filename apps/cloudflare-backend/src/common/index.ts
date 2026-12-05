@@ -2,7 +2,14 @@ import { CFArgs } from '@/router';
 import dayjs from 'dayjs';
 import { IRequest, json, RequestHandler, ResponseHandler } from 'itty-router';
 import { getCachePolicy } from './cache-policy';
-import { edgeCacheKey, getEdgeCache, withHeader } from './edge-cache';
+import {
+	edgeCacheKey,
+	getEdgeCache,
+	staleCacheKey,
+	STALE_TTL_SECONDS,
+	withHeader,
+	withStaleFallback,
+} from './edge-cache';
 import { getRedisClient } from './redis';
 
 export declare interface CalendarActivityResult {
@@ -127,6 +134,19 @@ export const logger: ResponseHandler = (response, request) => {
 };
 
 /**
+ * 排查用：把本次请求实际执行的机房回给客户端。
+ * cf-placement 由 Cloudflare 在启用 Placement 后注入到请求头，
+ * 直接转发成响应头，省得再去翻 CF-RAY。
+ */
+export const edgeInfo: ResponseHandler<Response, IRequest, CFArgs> = (res, req) => {
+	const colo = (req as any).cf?.colo ?? 'unknown';
+	const out = withHeader(res, 'X-Edge-Colo', colo);
+	const placement = req.headers.get('cf-placement');
+	if (placement) out.headers.set('X-Edge-Placement', placement);
+	return out;
+};
+
+/**
  * 只写不读：2xx 的 JSON 响应回填 L1，重接口再回填 L2。
  * 写入全部走 waitUntil，不阻塞响应；不再每请求 disconnect Redis。
  */
@@ -138,6 +158,15 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 	const policy = getCachePolicy(path);
 	const redisTtl = policy.redis ?? 0;
 	if (policy.edge <= 0 && redisTtl <= 0) return;
+
+	const cache = policy.edge > 0 ? getEdgeCache() : null;
+
+	// 上游失败：优先返回上次成功的副本，避免把 500 直接抛给前端
+	if (res.status >= 500) {
+		if (!cache) return;
+		return withStaleFallback(res, req, cache);
+	}
+
 	if (res.status < 200 || res.status >= 300) return;
 
 	const contentType = res.headers.get('content-type') ?? '';
@@ -147,20 +176,27 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 	// 让客户端也能看到这一轮是缓存未命中
 	res.headers.set(CACHE_STATUS_HEADER, 'MISS');
 
-	if (policy.edge > 0) {
-		const cache = getEdgeCache();
-		if (cache) {
-			const cached = new Response(res.clone().body, res);
-			// s-maxage 只作用于共享缓存（Workers Cache / CDN），浏览器不缓存：
-			// 前端本来就有 react-query，刷新时应该回源而不是读到 5 分钟前的副本。
-			cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${policy.edge}`);
-			cached.headers.set(CACHE_STATUS_HEADER, 'MISS');
-			ctx?.waitUntil(
-				cache
-					.put(edgeCacheKey(req), cached)
-					.catch((error) => console.error('Edge cache put error:', error)),
-			);
-		}
+	if (cache) {
+		const cached = new Response(res.clone().body, res);
+		// s-maxage 只作用于共享缓存（Workers Cache / CDN），浏览器不缓存：
+		// 前端本来就有 react-query，刷新时应该回源而不是读到 5 分钟前的副本。
+		cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${policy.edge}`);
+		cached.headers.set(CACHE_STATUS_HEADER, 'MISS');
+		ctx?.waitUntil(
+			cache
+				.put(edgeCacheKey(req), cached)
+				.catch((error) => console.error('Edge cache put error:', error)),
+		);
+
+		// 同时留一份长 TTL 的“上次成功”副本，供上游故障时兜底
+		const stale = new Response(res.clone().body, res);
+		stale.headers.set('Cache-Control', `public, max-age=0, s-maxage=${STALE_TTL_SECONDS}`);
+		stale.headers.set(CACHE_STATUS_HEADER, 'STALE');
+		ctx?.waitUntil(
+			cache
+				.put(staleCacheKey(req), stale)
+				.catch((error) => console.error('Edge cache stale put error:', error)),
+		);
 	}
 
 	if (redisTtl > 0) {

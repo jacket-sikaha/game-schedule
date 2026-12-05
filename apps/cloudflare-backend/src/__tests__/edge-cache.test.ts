@@ -1,0 +1,86 @@
+import { describe, expect, it, vi } from 'vitest'
+import { staleCacheKey, withStaleFallback } from '@/common/edge-cache'
+import { storeCache } from '@/common'
+
+const fakeCache = (stale?: Response) =>
+  ({ match: vi.fn(async () => stale) }) as unknown as Cache & { match: ReturnType<typeof vi.fn> }
+
+const errorResponse = () =>
+  new Response(JSON.stringify({ status: 500, error: 'upstream 522' }), {
+    status: 500,
+    headers: { 'content-type': 'application/json' },
+  })
+
+describe('staleCacheKey', () => {
+  it('与正常 key 分开，且忽略 query string', () => {
+    const a = staleCacheKey(new Request('https://x.test/zzz?cb=1'))
+    const b = staleCacheKey(new Request('https://x.test/zzz'))
+    expect(a.url).toBe('https://x.test/__stale/zzz')
+    expect(a.url).toBe(b.url)
+  })
+})
+
+describe('withStaleFallback', () => {
+  it('上游 5xx 且有上次成功的副本时，返回副本并标记 STALE', async () => {
+    const cache = fakeCache(
+      new Response('{"code":200,"data":[]}', {
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+
+    const result = await withStaleFallback(
+      errorResponse(),
+      new Request('https://x.test/zzz'),
+      cache,
+    )
+
+    expect(result.status).toBe(200)
+    expect(result.headers.get('Cache-Status')).toBe('STALE')
+    expect(await result.text()).toBe('{"code":200,"data":[]}')
+  })
+
+  it('没有副本时原样返回 5xx', async () => {
+    const original = errorResponse()
+    const result = await withStaleFallback(
+      original,
+      new Request('https://x.test/zzz'),
+      fakeCache(undefined),
+    )
+
+    expect(result).toBe(original)
+    expect(result.status).toBe(500)
+  })
+
+  it('2xx 不查缓存', async () => {
+    const cache = fakeCache(new Response('ignored'))
+    const ok = new Response('{"code":200,"data":[]}', { status: 200 })
+
+    const result = await withStaleFallback(ok, new Request('https://x.test/zzz'), cache)
+
+    expect(result).toBe(ok)
+    expect(cache.match).not.toHaveBeenCalled()
+  })
+})
+
+describe('storeCache', () => {
+  it('handler 抛 5xx 时返回 stale 副本，接线不会被 finally 链丢掉', async () => {
+    const stale = new Response('{"code":200,"data":[]}', {
+      headers: { 'content-type': 'application/json' },
+    })
+    const cache = { match: vi.fn(async () => stale), put: vi.fn(async () => {}) }
+    vi.stubGlobal('caches', { default: cache })
+
+    const request = new Request('https://x.test/zzz') as any
+    const response = new Response('{"status":500,"error":"upstream 522"}', {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    })
+    const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as any
+
+    const result = await storeCache(response, request, {} as any, ctx)
+
+    expect(result.status).toBe(200)
+    expect(result.headers.get('Cache-Status')).toBe('STALE')
+    vi.unstubAllGlobals()
+  })
+})
