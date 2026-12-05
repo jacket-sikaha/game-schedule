@@ -1,6 +1,6 @@
 import { TIME_FORMAT } from '@/common';
 import dayjs from 'dayjs';
-import { ZzzAnnItem, ZzzAnnListResponse, ZzzAnnPicItem } from './DataType';
+import { ZzzAnnItem, ZzzAnnListResponse } from './DataType';
 
 // 常驻公告（防沉迷、公平运营声明、官方工具一览等）展示窗口以年计，超过该天数即视为常驻公告过滤掉
 const PERMANENT_NOTICE_DAYS = 100;
@@ -20,7 +20,7 @@ const isPermanentNotice = (item: ZzzAnnItem): boolean => {
 	return end.diff(start, 'day') > PERMANENT_NOTICE_DAYS;
 };
 
-const toCalendarActivity = (item: ZzzAnnItem | ZzzAnnPicItem, banner: string) => ({
+const toCalendarActivity = (item: ZzzAnnItem, banner: string) => ({
 	id: item.ann_id,
 	title: stripHtml(item.title || item.subtitle),
 	start_time: dayjs(item.start_time).format(TIME_FORMAT),
@@ -50,7 +50,7 @@ export const handleZzzData = (res: ZzzAnnListResponse) => {
 			seen.add(item.ann_id);
 			return !isPermanentNotice(item);
 		})
-		.map((item) => toCalendarActivity(item, item.banner || ('img' in item ? item.img : '') || ''))
+		.map((item) => toCalendarActivity(item, item.banner || item.img || ''))
 		.sort((a, b) => dayjs(b.start_time).unix() - dayjs(a.start_time).unix());
 };
 

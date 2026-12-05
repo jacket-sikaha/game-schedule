@@ -23,7 +23,6 @@
 		"cheerio": "^1.2.0",
 		"dayjs": "^1.11.21",
 		"ioredis": "^5.11.0",
-		"itty-router": "^5.0.23",
-		"redis": "^5.12.1"
+		"itty-router": "^5.0.23"
 	}
 }

@@ -8,6 +8,8 @@ export interface ZzzAnnItem {
 	subtitle: string;
 	/** 文字公告的 banner 图 */
 	banner: string;
+	/** 仅图文区条目（pic_list）有值；文字公告为 undefined */
+	img?: string;
 	tag_label: string; // 重要公告 / 常规公告 / 活动公告 / 福利活动 / 社群公告
 	type_label: string; // 游戏公告 / 丽都资讯
 	/** YYYY-MM-DD HH:mm:ss（UTC+8，响应 timezone=8） */

@@ -208,7 +208,7 @@ GET /ics/umamusume
 ics:v1:<game>
 ```
 
-GitHub Actions 的 [refresh-ical.yml](.github/workflows/refresh-ical.yml) 每 3 小时运行一次，生成脚本位于 `apps/cloudflare-backend/scripts/generate-ics.mjs`。需要在 GitHub 仓库中配置：
+GitHub Actions 的 [refresh-ical.yml](.github/workflows/refresh-ical.yml) 每 2 小时运行一次，生成脚本位于 `apps/cloudflare-backend/scripts/generate-ics.mjs`。需要在 GitHub 仓库中配置：
 
 | 名称 | 类型 | 用途 |
 | --- | --- | --- |

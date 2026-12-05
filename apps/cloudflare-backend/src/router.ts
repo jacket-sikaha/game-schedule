@@ -2,7 +2,7 @@ import { AutoRouter, cors, error, IRequest, json, StatusError } from 'itty-route
 import { getAKEventWithDetailTime } from './Arknights/util';
 import { BAData } from './ba/DataType';
 import { handleBAData } from './ba/util';
-import { CalendarActivityResult, checkCacheResults, destroyRedisClient, setCacheResults, test } from './common';
+import { CalendarActivityResult, checkCacheResults, storeCache } from './common';
 import { getFGOEventWithDetailTime, getImgBanner } from './fgo/util';
 import { GamekeeData } from './gamekee/DataType';
 import { handleGamekeeEvent } from './gamekee/util';
@@ -33,7 +33,7 @@ export type CFArgs = [Env, ExecutionContext];
 const router = AutoRouter<IRequest, CFArgs>({
 	before: [preflight], // <-- put preflight upstream
 	// finally: [corsify], // <-- put corsify downstream
-	finally: [corsify, destroyRedisClient], // <-- put corsify downstream
+	finally: [corsify, storeCache], // <-- put corsify downstream
 });
 
 router
@@ -43,9 +43,9 @@ router
 
 	.get('/pcr', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
-			const response = await fetch(env.VITE_PCR_API);
-			const data: any = await response.json();
-			return data;
+			// const response = await fetch(env.VITE_PCR_API);
+			// const data: any = await response.json();
+			return { code: 200, data: [] };
 		} catch (error: any) {
 			throw new StatusError(500, error.message);
 		}
@@ -56,9 +56,7 @@ router
 			const response = await fetch(env.VITE_GENSHIN_API);
 			if (!response.ok) {
 				const body = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 800);
-				throw new Error(
-					`Genshin upstream failed: ${response.status}${body ? ` | body=${body}` : ''}`,
-				);
+				throw new Error(`Genshin upstream failed: ${response.status}${body ? ` | body=${body}` : ''}`);
 			}
 			const genshin: any = await response.json();
 			const data = genshin.data?.list.find((item: { type_id: number }) => item.type_id === 1);

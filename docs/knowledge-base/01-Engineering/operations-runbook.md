@@ -44,7 +44,8 @@ pnpm ics:refresh
 | `ICS_BACKEND_URL` | Worker 入口地址，可为空使用默认值 |
 | `ICS_REFRESH_CONCURRENCY` | 生成并发，当前为 2 |
 | `ICS_UPSTREAM_TIMEOUT_MS` | Worker JSON 请求超时，当前为 45000 |
-| `ICS_UPSTREAM_RETRIES` | 上游失败重试次数，当前为 1 |
+| `ICS_UPSTREAM_RETRIES` | 上游失败重试次数，当前为 2（最多 3 次尝试） |
+| `ICS_RETRY_BASE_MS` | 重试退避基数，当前为 3000ms；按 3s、6s 递增 |
 
 不要把这些凭据写入仓库或日志。
 
@@ -73,6 +74,8 @@ pnpm ics:refresh
 - `body` 摘要
 
 如果是 `/genshin`，Worker 会尽量把上游状态和响应摘要带入错误；当前上游偶发 500，需要区分临时故障和响应格式变化。
+
+Workflow 的 job 超时为 30 分钟，单游戏最多 3 次尝试，避免重试耗尽 job 时间。
 
 ### iCal 504 或超时
 

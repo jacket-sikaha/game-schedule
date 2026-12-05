@@ -71,7 +71,7 @@ GitHub Actions
 
 - 单游戏一个 key，不维护总日历。
 - 当前 14 个 iCal 游戏，PCR 暂时不进入 iCal。
-- KV TTL 为 6 小时，允许错过一次 3 小时刷新。
+- KV TTL 为 6 小时，允许错过刷新周期。
 - Workers Cache 的客户端缓存头为 30 分钟，KV 负责冷路径兜底。
 - `ETag` 使用生成文本的确定性 hash。
 

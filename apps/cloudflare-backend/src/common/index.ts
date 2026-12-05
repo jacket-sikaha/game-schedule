@@ -1,7 +1,9 @@
 import { CFArgs } from '@/router';
 import dayjs from 'dayjs';
 import { IRequest, json, RequestHandler, ResponseHandler } from 'itty-router';
-import { RedisInstance, RequestCashedStatus } from './redis';
+import { getCachePolicy } from './cache-policy';
+import { edgeCacheKey, getEdgeCache, withHeader } from './edge-cache';
+import { getRedisClient } from './redis';
 
 export declare interface CalendarActivityResult {
 	code: number;
@@ -54,78 +56,123 @@ export const stableId = (
 
 export const getShanghaiDate = (date?: dayjs.ConfigType) => dayjs(date).tz('Asia/Shanghai');
 
-export const checkCacheResults: RequestHandler<IRequest, CFArgs> = async (request: IRequest, env, ctx) => {
-	const path = new URL(request.url).pathname.slice(1);
-	// iCal responses are cached by Workers Cache and backed by KV, not Redis.
-	if (path === 'ics' || path.startsWith('ics/')) {
-		return;
-	}
-	try {
-		// 添加Redis操作超时
-		const res = await Promise.race([
-			RedisInstance.getInstance().get(path),
-			new Promise((_, reject) => setTimeout(() => reject(new Error('Redis get timeout')), 2000)),
-		]);
-		let data = res ? JSON.parse(res as string) : null;
-		if (data) {
-			request._cashed = RequestCashedStatus.CASHED;
-			return json(data, { status: 200, headers: { 'Cache-Redis': 'sikara' } });
-		}
-		// 缓存未命中 ，标记用于后续缓存
-		request._cashed = RequestCashedStatus.NOT_CASHED;
-	} catch (error) {
-		console.error('Redis get error:', error);
-	}
-};
+const CACHE_STATUS_HEADER = 'Cache-Status';
+/** Redis 只做 L2 兜底，命令级超时要短；外层再配合 commandTimeout。 */
+const REDIS_GET_TIMEOUT_MS = 700;
 
-export const test = async (request: IRequest): Promise<any> => {
-	const path = new URL(request.url).pathname.slice(1);
+const readRedis = async (key: string): Promise<CalendarActivityResult | null> => {
+	const redis = getRedisClient();
+	if (!redis) return null;
 	try {
-		// 添加Redis操作超时
-		const res = await Promise.race([
-			RedisInstance.getInstance().get(path),
-			new Promise((_, reject) => setTimeout(() => reject(new Error('Redis get timeout')), 2000)),
+		const value = await Promise.race([
+			redis.get(key),
+			new Promise<null>((_, reject) =>
+				setTimeout(() => reject(new Error('Redis get timeout')), REDIS_GET_TIMEOUT_MS),
+			),
 		]);
-		return res ? JSON.parse(res as string) : null;
+		return value ? (JSON.parse(value) as CalendarActivityResult) : null;
 	} catch (error) {
-		console.error('Redis get error:', error);
+		// Redis 是可选 L2，失败属于预期内的降级，不打印整段堆栈
+		console.warn('Redis get skipped:', (error as Error)?.message ?? error);
 		return null;
 	}
 };
-export const setCacheResults = async (key: string, data: CalendarActivityResult, ex = 300) => {
+
+const writeRedis = async (key: string, data: CalendarActivityResult, ttl: number) => {
+	const redis = getRedisClient();
+	if (!redis) return;
 	try {
-		// 添加Redis操作超时
-		const res = await Promise.race([
-			RedisInstance.getInstance().set(key, JSON.stringify(data), 'EX', ex),
-			new Promise((_, reject) => setTimeout(() => reject(new Error('Redis set timeout')), 2000)),
-		]);
+		await redis.set(key, JSON.stringify(data), 'EX', ttl);
 	} catch (error) {
-		console.error('Redis set error:', error);
+		console.warn('Redis set skipped:', (error as Error)?.message ?? error);
 	}
+};
+
+/**
+ * L1: Workers Cache（命中则整个 handler 不执行）
+ * L2: Redis（仅策略表里标记为重接口的路由）
+ */
+export const checkCacheResults: RequestHandler<IRequest, CFArgs> = async (request: IRequest) => {
+	const path = new URL(request.url).pathname.slice(1);
+	const policy = getCachePolicy(path);
+	const redisTtl = policy.redis ?? 0;
+
+	if (policy.edge <= 0 && redisTtl <= 0) {
+		request._cacheStatus = 'BYPASS';
+		return;
+	}
+
+	if (policy.edge > 0) {
+		const cache = getEdgeCache();
+		const hit = cache ? await cache.match(edgeCacheKey(request)) : undefined;
+		if (hit) {
+			request._cacheStatus = 'HIT';
+			return withHeader(hit, CACHE_STATUS_HEADER, 'HIT');
+		}
+	}
+
+	if (redisTtl > 0) {
+		const data = await readRedis(path);
+		if (data) {
+			request._cacheStatus = 'HIT-REDIS';
+			return json(data, { status: 200, headers: { [CACHE_STATUS_HEADER]: 'HIT-REDIS' } });
+		}
+	}
+
+	request._cacheStatus = 'MISS';
 };
 
 export const logger: ResponseHandler = (response, request) => {
 	console.log(response.body, request.url, 'at', new Date().toLocaleString());
 };
 
-export const destroyRedisClient: ResponseHandler<Response, IRequest> = async (res, req) => {
+/**
+ * 只写不读：2xx 的 JSON 响应回填 L1，重接口再回填 L2。
+ * 写入全部走 waitUntil，不阻塞响应；不再每请求 disconnect Redis。
+ */
+export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (res, req, _env, ctx) => {
 	const path = new URL(req.url).pathname.slice(1);
-	if (path === 'ics' || path.startsWith('ics/')) {
-		RedisInstance.destroyed();
-		return;
-	}
+	// 命中任何一层时，handler 都没有真正执行，不需要再回填
+	if (req._cacheStatus === 'HIT' || req._cacheStatus === 'HIT-REDIS') return;
+
+	const policy = getCachePolicy(path);
+	const redisTtl = policy.redis ?? 0;
+	if (policy.edge <= 0 && redisTtl <= 0) return;
+	if (res.status < 200 || res.status >= 300) return;
+
 	const contentType = res.headers.get('content-type') ?? '';
-	// Redis middleware stores JSON only. Text, calendar, and binary responses must
-	// not enter the JSON cache path or the finally handler will throw.
-	if (!contentType.includes('application/json')) {
-		RedisInstance.destroyed();
-		return;
+	// 只缓存 JSON：文本、日历、二进制响应不走这条链路
+	if (!contentType.includes('application/json')) return;
+
+	// 让客户端也能看到这一轮是缓存未命中
+	res.headers.set(CACHE_STATUS_HEADER, 'MISS');
+
+	if (policy.edge > 0) {
+		const cache = getEdgeCache();
+		if (cache) {
+			const cached = new Response(res.clone().body, res);
+			// s-maxage 只作用于共享缓存（Workers Cache / CDN），浏览器不缓存：
+			// 前端本来就有 react-query，刷新时应该回源而不是读到 5 分钟前的副本。
+			cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${policy.edge}`);
+			cached.headers.set(CACHE_STATUS_HEADER, 'MISS');
+			ctx?.waitUntil(
+				cache
+					.put(edgeCacheKey(req), cached)
+					.catch((error) => console.error('Edge cache put error:', error)),
+			);
+		}
 	}
-	const data = (await res.clone().json()) as CalendarActivityResult;
-	console.log('req._cashed:', req._cashed);
-	// 缓存未命中且接口返回正常，直接设置缓存
-	if (!req._cashed && res.status < 300 && res.status >= 200) {
-		await setCacheResults(path, data);
+
+	if (redisTtl > 0) {
+		ctx?.waitUntil(
+			(async () => {
+				try {
+					const data = (await res.clone().json()) as CalendarActivityResult;
+					await writeRedis(path, data, redisTtl);
+				} catch (error) {
+					console.error('Redis set error:', error);
+				}
+			})(),
+		);
 	}
-	RedisInstance.destroyed();
 };

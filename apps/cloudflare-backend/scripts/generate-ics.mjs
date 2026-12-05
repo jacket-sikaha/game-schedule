@@ -20,7 +20,8 @@ const concurrency = Number.isFinite(requestedConcurrency)
 	? Math.max(1, Math.floor(requestedConcurrency))
 	: 2;
 const upstreamTimeoutMs = Number(process.env.ICS_UPSTREAM_TIMEOUT_MS || 45_000);
-const upstreamRetries = Number(process.env.ICS_UPSTREAM_RETRIES || 1);
+const upstreamRetries = Number(process.env.ICS_UPSTREAM_RETRIES || 2);
+const retryBaseMs = Number(process.env.ICS_RETRY_BASE_MS || 3_000);
 
 const requireEnv = (name, value) => {
 	if (!value) throw new Error(`Missing required environment variable: ${name}`);
@@ -55,18 +56,24 @@ const fetchJson = async (gameKey) => {
 					.join(' | ');
 				const error = new Error(details);
 				error.status = response.status;
+				error.attempts = attempt;
 				error.retryable = response.status === 429 || response.status >= 500;
 				throw error;
 			}
-			return await response.json();
+			return {
+				payload: await response.json(),
+				attempts: attempt,
+			};
 		} catch (error) {
 			lastError = error;
+			if (error && typeof error === 'object') error.attempts = attempt;
 			const retryable =
 				error?.retryable === true ||
 				error?.name === 'TimeoutError' ||
 				error?.name === 'AbortError';
 			if (attempt >= attempts || !retryable) throw error;
-			await new Promise((resolve) => setTimeout(resolve, 2_000 * attempt));
+			const retryDelayMs = Math.min(retryBaseMs * 2 ** (attempt - 1), 15_000);
+			await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
 		}
 	}
 
@@ -118,9 +125,11 @@ const main = async () => {
 	requireEnv('ICS_KV_NAMESPACE_ID', namespaceId);
 
 	const results = await mapWithConcurrency(ICS_GAME_KEYS, concurrency, async (gameKey) => {
+		let attempts = 0;
 		try {
-			const payload = await fetchJson(gameKey);
-			const built = buildGameCalendar(gameKey, payload);
+			const fetched = await fetchJson(gameKey);
+			attempts = fetched.attempts;
+			const built = buildGameCalendar(gameKey, fetched.payload);
 			if (built.eventCount === 0) {
 				throw new Error('Generated calendar contains zero events');
 			}
@@ -130,6 +139,7 @@ const main = async () => {
 			return {
 				game: gameKey,
 				ok: true,
+				attempts,
 				events: built.eventCount,
 				skipped: built.skipped,
 				bytes: new TextEncoder().encode(built.text).length,
@@ -138,6 +148,7 @@ const main = async () => {
 			return {
 				game: gameKey,
 				ok: false,
+				attempts: error?.attempts ?? attempts,
 				error: error instanceof Error ? error.message : String(error),
 			};
 		}

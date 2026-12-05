@@ -16,7 +16,7 @@
 - `apps/cloudflare-backend`：Cloudflare Worker JSON API、游戏解析器和 Redis 中间件。
 - `apps/cloudflare-backend/src/ical`：iCal 协议生成、KV 读取和 Workers Cache 响应头。
 - `apps/cloudflare-backend/scripts/generate-ics.mjs`：GitHub Actions 使用的 iCal 生成/发布脚本。
-- `.github/workflows/refresh-ical.yml`：每 3 小时刷新单游戏 iCal 快照。
+- `.github/workflows/refresh-ical.yml`：每 2 小时刷新单游戏 iCal 快照。
 - `docs/knowledge-base`：项目知识入口、架构说明、运行手册和调研结论。
 
 ## iCal 约定

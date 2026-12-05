@@ -23,7 +23,7 @@ React/Vite 前端
 iCal 订阅是另一条读取路径：
 
 ```text
-GitHub Actions（每 3 小时）
+GitHub Actions（每 2 小时）
   → 调用 Worker JSON API
   → 生成单游戏 .ics
   → 写入 Cloudflare KV
@@ -41,7 +41,7 @@ GitHub Actions（每 3 小时）
 | Worker | `apps/cloudflare-backend` | JSON API、Redis、CORS、上游解析 |
 | iCal | `apps/cloudflare-backend/src/ical` | ICS 协议生成、KV 响应、Workers Cache 响应头 |
 | Actions 生成器 | `apps/cloudflare-backend/scripts/generate-ics.mjs` | 批量调用 JSON API 并写 KV |
-| 定时任务 | `.github/workflows/refresh-ical.yml` | 每 3 小时刷新单游戏 iCal |
+| 定时任务 | `.github/workflows/refresh-ical.yml` | 每 2 小时刷新单游戏 iCal |
 | 外部代理 | 独立 Vercel Next.js 项目 | 规避部分 Bilibili 上游对 Cloudflare IP 的限制 |
 | 知识库 | `docs/knowledge-base` | 工程实践、数据源调研、运行手册 |
 

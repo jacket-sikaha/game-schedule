@@ -12,6 +12,7 @@ tags:
 ## 文档
 
 - [[01-Engineering/system-overview|系统架构与数据链路]]
+- [[01-Engineering/caching-strategy|缓存策略（Workers Cache + Redis L2）]]
 - [[01-Engineering/operations-runbook|运行与排障手册]]
 - [[01-Engineering/vitest-integration-summary|Vitest 接入总结]]
 

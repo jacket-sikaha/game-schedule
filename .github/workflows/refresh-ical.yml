@@ -28,7 +28,8 @@ jobs:
       ICS_BACKEND_URL: ${{ vars.ICS_BACKEND_URL }}
       ICS_REFRESH_CONCURRENCY: 2
       ICS_UPSTREAM_TIMEOUT_MS: 45000
-      ICS_UPSTREAM_RETRIES: 1
+      ICS_UPSTREAM_RETRIES: 2
+      ICS_RETRY_BASE_MS: 3000
 
     steps:
       - name: Checkout
