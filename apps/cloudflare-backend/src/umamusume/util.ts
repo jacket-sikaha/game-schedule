@@ -1,9 +1,14 @@
 import dayjs from 'dayjs';
-import { TIME_FORMAT } from '@/common';
+import { runBatch, TIME_FORMAT } from '@/common';
 import * as cheerio from 'cheerio';
 import { UmamusumeNewsDetailResponse, UmamusumeNewsItem, UmamusumeNewsResponse } from './DataType';
 
 const PAGE_SIZE = 20;
+/** 详情请求并发上限：cron 端在并发下会偶发 504，压低并发能明显减少超时。 */
+const DETAIL_CONCURRENCY = 4;
+/** 单个详情请求的上限：成功的通常在 2s 内，超过 6s 基本就是 cron 在排队。 */
+const DETAIL_TIMEOUT_MS = 6_000;
+const DETAIL_RETRY_DELAY_MS = 300;
 
 const eventTitleCandidate =
 	/活动|赛事|招募|养成奖励|纪念|转队|开放|赠礼|赠送|发放|举办|登场|上架|演出|解锁|更新|公开|获奖|限定任务|预告|公测/;
@@ -100,6 +105,7 @@ const fetchDetail = async (url: string, id: number) => {
 		method: 'POST',
 		body: JSON.stringify({ activityId: id }),
 		headers: { 'Content-Type': 'application/json' },
+		signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
 	});
 	if (!res.ok) {
 		const error = new Error(
@@ -137,6 +143,14 @@ export const getUmamusumeEventData = async (
 	}
 
 	const candidates = listItems.filter(({ title }) => isUmamusumeEventTitleCandidate(title));
-	const details = await Promise.all(candidates.map(({ id }) => fetchDetail(apiUrl, id)));
-	return handleUmamusumeNews(details);
+	const { values } = await runBatch({
+		items: candidates,
+		concurrency: DETAIL_CONCURRENCY,
+		mapper: ({ id }) => fetchDetail(apiUrl, id),
+		retryDelayMs: DETAIL_RETRY_DELAY_MS,
+		label: 'Umamusume',
+		idOf: (item) => item.id,
+	});
+
+	return handleUmamusumeNews(values);
 };

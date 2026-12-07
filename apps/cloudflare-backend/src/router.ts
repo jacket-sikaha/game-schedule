@@ -2,7 +2,7 @@ import { AutoRouter, cors, error, IRequest, json, StatusError } from 'itty-route
 import { getAKEventWithDetailTime } from './Arknights/util';
 import { BAData } from './ba/DataType';
 import { handleBAData } from './ba/util';
-import { CalendarActivityResult, checkCacheResults, storeCache } from './common';
+import { CalendarActivityResult, checkCacheResults, edgeInfo, storeCache } from './common';
 import { getFGOEventWithDetailTime, getImgBanner } from './fgo/util';
 import { GamekeeData } from './gamekee/DataType';
 import { handleGamekeeEvent } from './gamekee/util';
@@ -33,7 +33,7 @@ export type CFArgs = [Env, ExecutionContext];
 const router = AutoRouter<IRequest, CFArgs>({
 	before: [preflight], // <-- put preflight upstream
 	// finally: [corsify], // <-- put corsify downstream
-	finally: [corsify, storeCache], // <-- put corsify downstream
+	finally: [corsify, storeCache, edgeInfo], // <-- put corsify downstream
 });
 
 router

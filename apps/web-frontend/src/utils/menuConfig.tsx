@@ -1,4 +1,6 @@
 import Pcr from '@/pages/Pcr';
+import NikkeIcon from '@/assets/nikke-cinderella.webp';
+import UmamusumeIcon from '@/assets/smartfalcon_01_thumb.webp';
 import {
   Arknights,
   Ba,
@@ -81,7 +83,7 @@ export const menuList: menuItem[] = [
   {
     name: 'NIKKE:胜利女神（外服）',
     path: '/nikke',
-    icon: 'https://static.wikia.nocookie.net/nikke-goddess-of-victory-international/images/9/98/Cinderella_%28Beautiful_Me%29_MI.png/revision/latest?cb=20250424000257',
+    icon: NikkeIcon,
     element: <Nikke />
   },
   {
@@ -105,7 +107,7 @@ export const menuList: menuItem[] = [
   {
     name: '闪耀！优俊少女',
     path: '/umamusume',
-    icon: 'https://tiebapic.baidu.com/forum/pic/item/f08d9b188618367ad6b1501e6b738bd4b21ce512.jpg?tbpicau=2026-12-02-05_c36abf48083b9863da8e5ad61bfd915b',
+    icon: UmamusumeIcon,
     element: <Umamusume />
   }
 

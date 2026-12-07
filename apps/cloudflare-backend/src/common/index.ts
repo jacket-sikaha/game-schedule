@@ -12,6 +12,9 @@ import {
 } from './edge-cache';
 import { getRedisClient } from './redis';
 
+export { runBatch } from './batch';
+export type { BatchFailure, BatchOptions, BatchResult } from './batch';
+
 export declare interface CalendarActivityResult {
 	code: number;
 	msg?: string;

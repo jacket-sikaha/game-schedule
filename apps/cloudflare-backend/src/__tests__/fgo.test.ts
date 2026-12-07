@@ -164,7 +164,7 @@ describe('fgo/util', () => {
       expect(result).toHaveLength(0) // 无有效时间 → 被过滤
     })
 
-    it('详情代理返回 504 时中止整批请求', async () => {
+    it('详情全部失败时抛出原始状态码（504）', async () => {
       mockFetch.mockResolvedValueOnce({
         json: () => Promise.resolve({
           data: [
@@ -184,6 +184,39 @@ describe('fgo/util', () => {
       await expect(
         getFGOEventWithDetailTime('https://cron.example.com/api/fgo'),
       ).rejects.toMatchObject({ status: 504 })
+    })
+
+    it('单个详情失败时跳过，不影响其余活动', async () => {
+      const content = '<p class="p">2024年7月25日（周四）维护后~8月11日（周日）13:59为止</p>'
+      mockFetch.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          const { activityId } = JSON.parse(String(init.body)) as { activityId: number }
+          if (activityId === 2) {
+            return { ok: false, status: 504, json: async () => ({}) } as Response
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ data: { id: activityId, title: `活动 ${activityId}`, content } }),
+          } as Response
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              { id: 1, title: '活动 A', content: '' },
+              { id: 2, title: '活动 B', content: '' },
+              { id: 3, title: '活动 C', content: '' },
+            ],
+          }),
+        } as Response
+      })
+
+      const result = await getFGOEventWithDetailTime('https://cron.example.com/api/fgo')
+
+      expect(result).toHaveLength(2)
+      expect(result.map((item) => item!.id).sort()).toEqual([1, 3])
     })
   })
 })

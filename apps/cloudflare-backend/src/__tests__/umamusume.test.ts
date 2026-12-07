@@ -215,5 +215,48 @@ describe('umamusume', () => {
 				getUmamusumeEventData('https://cron.example.com/api/umamusume'),
 			).rejects.toMatchObject({ status: 504 });
 		});
+
+		it('单个详情重试后仍失败时跳过，不影响其余活动', async () => {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+					if (init?.method === 'POST') {
+						const body = JSON.parse(String(init.body)) as { activityId: number };
+						if (body.activityId === 2) {
+							return { ok: false, status: 504, json: async () => ({}) } as Response;
+						}
+						return {
+							ok: true,
+							json: async () => ({
+								code: 0,
+								data: makeItem({
+									id: body.activityId,
+									content: '<p>活动时间：2026/11/20 12:00 - 2026/12/1 11:59</p>',
+								}),
+							}),
+						} as Response;
+					}
+
+					return {
+						ok: true,
+						json: async () => ({
+							code: 0,
+							totalNum: 3,
+							pageNo: 1,
+							data: [
+								makeItem({ id: 1, title: '活动 A 开放！' }),
+								makeItem({ id: 2, title: '活动 B 开放！' }),
+								makeItem({ id: 3, title: '活动 C 开放！' }),
+							],
+						}),
+					} as Response;
+				}),
+			);
+
+			const result = await getUmamusumeEventData('https://cron.example.com/api/umamusume');
+
+			expect(result).toHaveLength(2);
+			expect(result.map((item) => item.id).sort()).toEqual([1, 3]);
+		});
 	});
 });
