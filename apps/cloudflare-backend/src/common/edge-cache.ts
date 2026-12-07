@@ -11,6 +11,15 @@ export const edgeCacheKey = (request: Request): Request => {
 	return new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
 };
 
+/** 「上次成功」副本的 key：与正常 key 分开，TTL 更长，只在上游失败时使用。 */
+export const staleCacheKey = (request: Request): Request => {
+	const url = new URL(request.url);
+	return new Request(`${url.origin}/__stale${url.pathname}`, { method: 'GET' });
+};
+
+/** 上次成功副本保留 24 小时：足够覆盖上游故障窗口，又不至于长期展示过期活动。 */
+export const STALE_TTL_SECONDS = 86_400;
+
 /** 返回当前环境的 Cache API；在 Node/测试环境下可能不存在。 */
 export const getEdgeCache = (): Cache | null => {
 	try {
@@ -25,4 +34,18 @@ export const withHeader = (response: Response, name: string, value: string): Res
 	const copy = new Response(response.body, response);
 	copy.headers.set(name, value);
 	return copy;
+};
+
+/**
+ * 上游失败（5xx）时返回上一次成功的结果，而不是把 500 抛给前端。
+ * 没有副本时原样返回错误响应。
+ */
+export const withStaleFallback = async (
+	response: Response,
+	request: Request,
+	cache: Cache,
+): Promise<Response> => {
+	if (response.status < 500) return response;
+	const stale = await cache.match(staleCacheKey(request)).catch(() => undefined);
+	return stale ? withHeader(stale, 'Cache-Status', 'STALE') : response;
 };
