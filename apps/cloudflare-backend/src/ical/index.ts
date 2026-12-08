@@ -150,6 +150,11 @@ export const getIcsResponse = async (
 		try {
 			const payload = await loadGamePayload(gameKey, env);
 			const built = buildGameCalendar(gameKey, payload);
+			// 零事件通常意味着上游返回了空数组 / 结构漂移；
+			// 不能把空日历写进 KV，否则订阅端会连续数小时看不到任何活动。
+			if (built.eventCount === 0) {
+				throw new StatusError(502, 'Generated calendar contains zero events');
+			}
 			text = built.text;
 			metadata = {
 				generatedAt: new Date().toISOString(),

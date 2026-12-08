@@ -5,7 +5,7 @@ tags:
   - operations
   - runbook
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-08
 ---
 
 # 运行与排障手册
@@ -76,6 +76,20 @@ pnpm ics:refresh
 如果是 `/genshin`，Worker 会尽量把上游状态和响应摘要带入错误；当前上游偶发 500，需要区分临时故障和响应格式变化。
 
 Workflow 的 job 超时为 30 分钟，单游戏最多 3 次尝试，避免重试耗尽 job 时间。
+
+### iCal 报 `Generated calendar contains zero events`
+
+`/fgo`、`/endfield` 等接口返回 200 但 `data` 为空，通常是上游瞬时失败或结构漂移
+被解析层吞成空数组，不是 iCal 生成器本身的问题。当前处理：
+
+- Worker 不再缓存空 `data`（L1 / Redis / 24h 兜底副本都不写），并返回
+  `Cache-Control: no-store`；
+- `generate-ics.mjs` 把零事件视为可重试失败，按 `ICS_RETRY_BASE_MS` 退避重试
+  （默认 3s、6s）；
+- 重试后仍为零，再检查上游接口与解析结构（如 fz.wiki 的 revision 结构、
+  FGO cron 代理的返回）。
+
+零事件不会覆盖 KV 里的旧快照，订阅端仍能读到最后一次成功的日历。
 
 ### iCal 504 或超时
 

@@ -83,4 +83,27 @@ describe('storeCache', () => {
     expect(result.headers.get('Cache-Status')).toBe('STALE')
     vi.unstubAllGlobals()
   })
+
+  it('空 data 数组不写缓存（避免上游瞬断把空结果固化）', async () => {
+    const cache = { match: vi.fn(async () => undefined), put: vi.fn(async () => {}) }
+    vi.stubGlobal('caches', { default: cache })
+
+    const request = new Request('https://x.test/fgo') as any
+    request._cacheStatus = 'MISS'
+    const response = new Response('{"code":200,"data":[]}', {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+    const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as any
+
+    const result = await storeCache(response, request, {} as any, ctx)
+
+    // 早退不替换响应（与其它“不缓存”分支一致，由 finally 链保留原响应）
+    expect(result).toBeUndefined()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(cache.put).not.toHaveBeenCalled()
+    expect(ctx.waitUntil).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
 })

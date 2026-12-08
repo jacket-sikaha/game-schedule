@@ -60,6 +60,9 @@ JSON API 的缓存从「全站 Redis 中间件」改成「按路由分层的两�
 - 缓存写入全部走 `ctx.waitUntil`，不阻塞响应。
 - 边缘缓存 key 只用 `origin + pathname`，忽略 query，避免 `?cb=` 产生无限条目。
 - 只缓存 2xx 的 JSON，避免把 500/522 缓存 5 分钟。
+- 空 `data` 数组不写任何一层（L1 / Redis / 24h 兜底副本），并显式返回
+  `Cache-Control: no-store`：上游瞬断常被解析层吞成 `200 + []`，一旦缓存，
+  iCal 刷新和前端轮询会在 5–15 分钟内持续拿到空结果。
 
 ## 实测效果（本地 `wrangler dev`）
 

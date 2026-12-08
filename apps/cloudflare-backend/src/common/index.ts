@@ -179,8 +179,24 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 	// 让客户端也能看到这一轮是缓存未命中
 	res.headers.set(CACHE_STATUS_HEADER, 'MISS');
 
+	// 空 data 不写缓存：上游瞬断时解析层会返回 200 + []，
+	// 一旦写进 L1/L2/兜底副本，后续轮询（含 iCal action）会在数分钟内持续拿到空日历。
+	// 只读一次 body，后面复用文本 / payload，避免多次 clone 流。
+	const bodyText = await res.clone().text();
+	let payload: CalendarActivityResult;
+	try {
+		payload = JSON.parse(bodyText) as CalendarActivityResult;
+	} catch {
+		return;
+	}
+	if (Array.isArray(payload?.data) && payload.data.length === 0) {
+		// 显式 no-store，连 CDN / 浏览器也不留副本
+		res.headers.set('Cache-Control', 'no-store');
+		return;
+	}
+
 	if (cache) {
-		const cached = new Response(res.clone().body, res);
+		const cached = new Response(bodyText, res);
 		// s-maxage 只作用于共享缓存（Workers Cache / CDN），浏览器不缓存：
 		// 前端本来就有 react-query，刷新时应该回源而不是读到 5 分钟前的副本。
 		cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${policy.edge}`);
@@ -192,7 +208,7 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 		);
 
 		// 同时留一份长 TTL 的“上次成功”副本，供上游故障时兜底
-		const stale = new Response(res.clone().body, res);
+		const stale = new Response(bodyText, res);
 		stale.headers.set('Cache-Control', `public, max-age=0, s-maxage=${STALE_TTL_SECONDS}`);
 		stale.headers.set(CACHE_STATUS_HEADER, 'STALE');
 		ctx?.waitUntil(
@@ -206,8 +222,7 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 		ctx?.waitUntil(
 			(async () => {
 				try {
-					const data = (await res.clone().json()) as CalendarActivityResult;
-					await writeRedis(path, data, redisTtl);
+					await writeRedis(path, payload, redisTtl);
 				} catch (error) {
 					console.error('Redis set error:', error);
 				}

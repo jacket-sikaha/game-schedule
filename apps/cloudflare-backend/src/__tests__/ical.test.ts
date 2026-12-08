@@ -124,4 +124,31 @@ describe('iCal', () => {
 		);
 		expect(notModified.status).toBe(304);
 	});
+
+	it('KV 未命中且上游为空时不写入空日历（502）', async () => {
+		const kv = {
+			getWithMetadata: vi.fn().mockResolvedValue({ value: null, metadata: null }),
+			put: vi.fn(),
+		};
+		const env = {
+			ICS_KV: kv,
+			VITE_FGO_PROXY_API: 'https://cron.example.com/api/fgo',
+		} as unknown as IcsEnv;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				new Response(JSON.stringify({ data: [] }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				}),
+			),
+		);
+
+		await expect(
+			getIcsResponse('fgo', new Request('https://example.com/ics/fgo'), env),
+		).rejects.toMatchObject({ status: 502 });
+
+		expect(kv.put).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
 });

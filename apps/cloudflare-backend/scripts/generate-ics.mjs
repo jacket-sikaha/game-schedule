@@ -28,7 +28,11 @@ const requireEnv = (name, value) => {
 	return value;
 };
 
-const fetchJson = async (gameKey) => {
+/**
+ * @param {string} gameKey
+ * @param {(payload: unknown) => boolean} [validate] 返回 false 视为可重试失败（例如零事件）
+ */
+const fetchJson = async (gameKey, validate) => {
 	const url = `${backendUrl}/${encodeURIComponent(gameKey)}`;
 	const attempts = Math.max(1, Math.floor(upstreamRetries) + 1);
 	let lastError;
@@ -60,10 +64,15 @@ const fetchJson = async (gameKey) => {
 				error.retryable = response.status === 429 || response.status >= 500;
 				throw error;
 			}
-			return {
-				payload: await response.json(),
-				attempts: attempt,
-			};
+			const payload = await response.json();
+			if (validate && !validate(payload)) {
+				// 零事件多半是上游瞬断被解析成 []，按可重试处理，
+				// 避免一次抖动就让整次 action 失败。
+				const error = new Error('Generated calendar contains zero events');
+				error.retryable = true;
+				throw error;
+			}
+			return { payload, attempts: attempt };
 		} catch (error) {
 			lastError = error;
 			if (error && typeof error === 'object') error.attempts = attempt;
@@ -126,11 +135,14 @@ const main = async () => {
 
 	const results = await mapWithConcurrency(ICS_GAME_KEYS, concurrency, async (gameKey) => {
 		let attempts = 0;
+		let built;
 		try {
-			const fetched = await fetchJson(gameKey);
+			const fetched = await fetchJson(gameKey, (payload) => {
+				built = buildGameCalendar(gameKey, payload);
+				return built.eventCount > 0;
+			});
 			attempts = fetched.attempts;
-			const built = buildGameCalendar(gameKey, fetched.payload);
-			if (built.eventCount === 0) {
+			if (!built) {
 				throw new Error('Generated calendar contains zero events');
 			}
 
