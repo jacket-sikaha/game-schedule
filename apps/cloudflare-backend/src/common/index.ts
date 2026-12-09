@@ -14,6 +14,7 @@ import { getRedisClient } from './redis';
 
 export { runBatch } from './batch';
 export type { BatchFailure, BatchOptions, BatchResult } from './batch';
+export { fetchJson } from './http';
 
 export declare interface CalendarActivityResult {
 	code: number;

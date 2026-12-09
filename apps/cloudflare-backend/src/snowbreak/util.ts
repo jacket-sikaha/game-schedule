@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { TIME_FORMAT } from '@/common';
+import { fetchJson, TIME_FORMAT } from '@/common';
 import { SnowBreakData, SnowBreakListData } from './DataType';
 
 export const matchTime = (html: string, timeCalibrationVal: number) => {
@@ -32,13 +32,11 @@ export const matchTime = (html: string, timeCalibrationVal: number) => {
 };
 
 const getSnowBreakEventData = async (eventsUrl: string) => {
-	const tmp = await fetch(eventsUrl);
-	const list = ((await tmp.json()) as SnowBreakListData).data.list;
+	const list = (await fetchJson<SnowBreakListData>(eventsUrl)).data.list;
 	const urls = list.map(({ catid, id }) => `https://www.cbjq.com/api.php?op=search_api&action=get_article_detail&catid=${catid}&id=${id}`);
 	const res = await Promise.all(
 		urls.map(async (url) => {
-			const res = await fetch(url);
-			const { data } = (await res.json()) as SnowBreakData;
+			const { data } = await fetchJson<SnowBreakData>(url);
 			return data[0];
 		})
 	);

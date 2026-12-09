@@ -2,7 +2,7 @@ import { AutoRouter, cors, error, IRequest, json, StatusError } from 'itty-route
 import { getAKEventWithDetailTime } from './Arknights/util';
 import { BAData } from './ba/DataType';
 import { handleBAData } from './ba/util';
-import { CalendarActivityResult, checkCacheResults, edgeInfo, storeCache } from './common';
+import { CalendarActivityResult, checkCacheResults, edgeInfo, fetchJson, storeCache } from './common';
 import { getFGOEventWithDetailTime, getImgBanner } from './fgo/util';
 import { GamekeeData } from './gamekee/DataType';
 import { handleGamekeeEvent } from './gamekee/util';
@@ -68,8 +68,7 @@ router
 
 	.get('/starrail', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
-			const response = await fetch(env.VITE_STARRAIL_API);
-			const starrail: any = await response.json();
+			const starrail = await fetchJson<any>(env.VITE_STARRAIL_API);
 			const data = starrail.data?.list.find((item: { type_id: number }) => item.type_id === 4);
 			return data;
 		} catch (error: any) {
@@ -125,8 +124,7 @@ router
 	.get('/ba', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
 			// const tmp = await fetch('https://bluearchive-cn.com/api/news/list?pageIndex=1&pageNum=350&type=1');
-			const tmp = await fetch(env.VITE_BA_API);
-			const res: BAData = await tmp.json();
+			const res = await fetchJson<BAData>(env.VITE_BA_API);
 			let data = {
 				code: 200,
 				data: handleBAData(res),
@@ -139,12 +137,11 @@ router
 
 	.get('/ba-jp', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
-			const tmp = await fetch(env.VITE_BA_JP_API, {
+			const res = await fetchJson<GamekeeData>(env.VITE_BA_JP_API, {
 				headers: {
 					'game-alias': 'ba',
 				},
 			});
-			const res: GamekeeData = await tmp.json();
 			let data = {
 				code: 200,
 				data: handleGamekeeEvent(res.data),
@@ -157,12 +154,11 @@ router
 
 	.get('/nikke', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
-			const tmp = await fetch(env.VITE_NIKKE_API, {
+			const res = await fetchJson<GamekeeData>(env.VITE_NIKKE_API, {
 				headers: {
 					'game-alias': 'nikke',
 				},
 			});
-			const res: GamekeeData = await tmp.json();
 			let data = {
 				code: 200,
 				data: handleGamekeeEvent(res.data),
