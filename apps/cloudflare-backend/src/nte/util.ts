@@ -1,4 +1,4 @@
-import { TIME_FORMAT } from '@/common';
+import { fetchUpstream, TIME_FORMAT } from '@/common';
 import dayjs from 'dayjs';
 import { TajiduoPost, TajiduoResponse } from './DataType';
 
@@ -88,7 +88,7 @@ export const handleNtePosts = (posts: TajiduoPost[]) => {
 const fetchPage = async (apiUrl: string, version: number): Promise<TajiduoResponse> => {
 	const url = new URL(apiUrl);
 	url.searchParams.set('version', String(version));
-	const res = await fetch(url);
+	const res = await fetchUpstream(url);
 	if (!res.ok) throw new Error(`NTE api request failed: ${res.status}`);
 	const json = (await res.json()) as TajiduoResponse;
 	if (!json.ok || json.code !== 0) throw new Error(`NTE api error: ${json.msg}`);

@@ -11,6 +11,7 @@ import { getNteEventData } from '@/nte/util';
 import { getSnowBreakEventData } from '@/snowbreak/util';
 import { getUmamusumeEventData } from '@/umamusume/util';
 import { getZzzEventData } from '@/zzz/util';
+import { getGenshinCalendarPayload } from '@/genshin/announcement';
 import {
 	buildGameCalendar,
 	ICS_CLIENT_MAX_AGE_SECONDS,
@@ -54,10 +55,8 @@ const fetchJson = async (url: string, init?: RequestInit): Promise<any> => {
 
 const loadGamePayload = async (gameKey: IcsGameKey, env: IcsEnv): Promise<unknown> => {
 	switch (gameKey) {
-		case 'genshin': {
-			const data = await fetchJson(env.VITE_GENSHIN_API);
-			return data.data?.list.find((item: { type_id: number }) => item.type_id === 1);
-		}
+		case 'genshin':
+			return getGenshinCalendarPayload(env.VITE_GENSHIN_API);
 		case 'starrail': {
 			const data = await fetchJson(env.VITE_STARRAIL_API);
 			return data.data?.list.find((item: { type_id: number }) => item.type_id === 4);

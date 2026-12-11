@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { runBatch, TIME_FORMAT } from '@/common';
+import { fetchUpstream, runBatch, TIME_FORMAT } from '@/common';
 import * as cheerio from 'cheerio';
 import { UmamusumeNewsDetailResponse, UmamusumeNewsItem, UmamusumeNewsResponse } from './DataType';
 
@@ -101,7 +101,7 @@ export const handleUmamusumeNews = (items: UmamusumeNewsItem[]) => {
 };
 
 const fetchDetail = async (url: string, id: number) => {
-	const res = await fetch(url, {
+	const res = await fetchUpstream(url, {
 		method: 'POST',
 		body: JSON.stringify({ activityId: id }),
 		headers: { 'Content-Type': 'application/json' },
@@ -133,7 +133,7 @@ export const getUmamusumeEventData = async (
 
 	for (let i = 0; i < pages; i++) {
 		listUrl.searchParams.set('pageNum', String(pageNo));
-		const res = await fetch(listUrl.toString());
+		const res = await fetchUpstream(listUrl.toString());
 		if (!res.ok) throw new Error(`Umamusume api request failed: ${res.status}`);
 		const json = (await res.json()) as UmamusumeNewsResponse;
 		if (json.code !== 0) throw new Error(`Umamusume api error: ${json.code}`);

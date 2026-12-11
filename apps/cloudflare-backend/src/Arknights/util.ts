@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { getImgBanner } from '../fgo/util';
 import { AKData, AKEventData } from './DataType';
-import { stableId, TIME_FORMAT } from '@/common';
+import { fetchUpstream, stableId, TIME_FORMAT } from '@/common';
 
 const titleReg = /[一二三四五六七八九十]{1,2}、[^一二三四五六七八九十]+?(?=活动时间：)/gm;
 const timeReg = /[一二三四五六七八九十]{1,2}、[^一二三四五六七八九十]+?活动时间：.+?-.+?\d{1,2}:\d{2}/gm;
@@ -14,7 +14,7 @@ export function stripHtmlTags(html: string) {
 }
 
 const getAKPopupEvent = async (eventList: string, eventDetail: string) => {
-	const res = await fetch(eventList);
+	const res = await fetchUpstream(eventList);
 	// const data = ((await res.json()) as AKData).data.popup.defaultPopup;
 	// return `${eventDetail}/${data}`;
 	const data = ((await res.json()) as AKData).data.list.filter(({ category }) => category === 1).map((obj) => `${eventDetail}/${obj.cid}`);
@@ -22,7 +22,7 @@ const getAKPopupEvent = async (eventList: string, eventDetail: string) => {
 };
 
 const getAKEventDetail = async (url: string) => {
-	const res = await fetch(url);
+	const res = await fetchUpstream(url);
 	const data = ((await res.json()) as { data: AKEventData }).data;
 	if (!data.content) return [];
 	const text = stripHtmlTags(data.content);

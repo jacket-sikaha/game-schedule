@@ -9,6 +9,7 @@ import { handleGamekeeEvent } from './gamekee/util';
 import { getPunishingEvent, getWutheringWavesEvent } from './kuro-game/util';
 import { getSnowBreakEventData } from './snowbreak/util';
 import { getActivities } from './endfield';
+import { getGenshinCalendarPayload } from './genshin/announcement';
 import { getNteEventData } from './nte/util';
 import { getZzzEventData } from './zzz/util';
 import { getUmamusumeEventData } from './umamusume/util';
@@ -53,14 +54,13 @@ router
 
 	.get('/genshin', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
-			const response = await fetch(env.VITE_GENSHIN_API);
-			if (!response.ok) {
-				const body = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 800);
-				throw new Error(`Genshin upstream failed: ${response.status}${body ? ` | body=${body}` : ''}`);
-			}
-			const genshin: any = await response.json();
-			const data = genshin.data?.list.find((item: { type_id: number }) => item.type_id === 1);
-			return data;
+			// 用公告正文校准时间：列表里的 start_time 对祈愿类公告会偏 5 天左右。
+			// 用户直连路由给正文层短预算，超时就回退列表数据。
+			const group = await getGenshinCalendarPayload(env.VITE_GENSHIN_API, {
+				contentTimeoutMs: 3_000,
+				contentRetries: 0,
+			});
+			return group as unknown as CalendarActivityResult;
 		} catch (error: any) {
 			throw new StatusError(500, error.message);
 		}

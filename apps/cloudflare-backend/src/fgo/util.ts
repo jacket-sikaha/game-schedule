@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { FGOData } from './DataType';
 import * as cheerio from 'cheerio';
-import { runBatch, TIME_FORMAT } from '@/common';
+import { fetchUpstream, runBatch, TIME_FORMAT } from '@/common';
 
 /** 详情并发上限：避免一次性打满上游，同时把单条慢请求隔离。 */
 const DETAIL_CONCURRENCY = 4;
@@ -25,7 +25,7 @@ export const html2Str = (htmlStr: string) => {
 };
 const getFGOEventList = async (eventsUrl: string) => {
 	try {
-		const res = await fetch(eventsUrl, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+		const res = await fetchUpstream(eventsUrl, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
 		const { data } = (await res.json()) as { data: FGOData[] };
 		return data
 			.filter((obj: FGOData) => obj.title.indexOf('维护公告') === -1 && obj.title.indexOf('概率公示') === -1)
@@ -40,7 +40,7 @@ const getFGOEventList = async (eventsUrl: string) => {
 };
 
 const getFGOEventDetail = async (url: string, linkUrl: string, activityId: number) => {
-	const res = await fetch(url, {
+	const res = await fetchUpstream(url, {
 		method: 'POST',
 		body: JSON.stringify({ activityId }),
 		headers: {

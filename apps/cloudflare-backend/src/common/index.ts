@@ -14,7 +14,7 @@ import { getRedisClient } from './redis';
 
 export { runBatch } from './batch';
 export type { BatchFailure, BatchOptions, BatchResult } from './batch';
-export { fetchJson } from './http';
+export { fetchJson, fetchUpstream } from './http';
 
 export declare interface CalendarActivityResult {
 	code: number;
@@ -138,16 +138,15 @@ export const logger: ResponseHandler = (response, request) => {
 };
 
 /**
- * 排查用：把本次请求实际执行的机房回给客户端。
- * cf-placement 由 Cloudflare 在启用 Placement 后注入到请求头，
- * 直接转发成响应头，省得再去翻 CF-RAY。
+ * 排查用：把 **接入** 节点回给客户端，省得再去切 CF-RAY。
+ *
+ * 注意这不是执行位置：开启 Smart Placement 后，`request.cf.colo` 仍然是
+ * 请求进入 Cloudflare 网络的节点，Worker 实际在哪执行由响应的 `Cf-Placement`
+ * 给出（该值由平台添加，Worker 内部拿不到，所以不在这里转发）。
  */
 export const edgeInfo: ResponseHandler<Response, IRequest, CFArgs> = (res, req) => {
-	const colo = (req as any).cf?.colo ?? 'unknown';
-	const out = withHeader(res, 'X-Edge-Colo', colo);
-	const placement = req.headers.get('cf-placement');
-	if (placement) out.headers.set('X-Edge-Placement', placement);
-	return out;
+	const ingress = (req as any).cf?.colo ?? 'unknown';
+	return withHeader(res, 'X-Edge-Ingress', ingress);
 };
 
 /**

@@ -1,4 +1,4 @@
-import { CalendarActivityResult, stableId, TIME_FORMAT } from '@/common';
+import { CalendarActivityResult, fetchUpstream, stableId, TIME_FORMAT } from '@/common';
 import * as cheerio from 'cheerio';
 import dayjs from 'dayjs';
 
@@ -72,7 +72,7 @@ function parseWikiTime(timeStr: string): dayjs.Dayjs | null {
 
 export const getActivities = async (url: string): Promise<CalendarActivityResult['data']> => {
     try {
-        const response = await fetch(url);
+        const response = await fetchUpstream(url);
         if (!response.ok) {
             throw new Error(`API request failed: ${response.status}`);
         }

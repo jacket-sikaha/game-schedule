@@ -105,5 +105,5 @@ id = "ba0ed2c5af374b6c8d7cc148ab5cb3a4"
 # 让 Worker 靠近上游（米哈游公告接口走国内 CDN），而不是始终跟着访客走。
 # 实测 mode = "smart" 在低流量下 15 分钟仍未搬动，改为显式指定上游域名。
 # 用 cf-placement / X-Edge-Placement 确认是否变成 remote-XXX。
-[placement]
-hostname = "announcement-api.mihoyo.com"
+# [placement]
+# region = "aws:ap-east-1"

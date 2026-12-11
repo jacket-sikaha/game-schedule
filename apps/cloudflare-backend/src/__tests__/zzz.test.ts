@@ -111,8 +111,11 @@ describe('zzz', () => {
 		});
 
 		it('HTTP 错误时抛出异常', async () => {
-			vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500 }) as Response));
-			await expect(getZzzEventData('https://example.com')).rejects.toThrow('500');
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async () => new Response('error code: 522', { status: 522 })),
+			);
+			await expect(getZzzEventData('https://example.com')).rejects.toThrow('522');
 			vi.unstubAllGlobals();
 		});
 

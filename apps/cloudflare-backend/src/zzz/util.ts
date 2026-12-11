@@ -1,4 +1,4 @@
-import { TIME_FORMAT } from '@/common';
+import { fetchJson, TIME_FORMAT } from '@/common';
 import dayjs from 'dayjs';
 import { ZzzAnnItem, ZzzAnnListResponse } from './DataType';
 
@@ -60,9 +60,9 @@ export const handleZzzData = (res: ZzzAnnListResponse) => {
  * 拉取绝区零游戏内公告并解析为日历活动
  */
 export const getZzzEventData = async (apiUrl: string, timeoutMs = UPSTREAM_TIMEOUT_MS) => {
-	const res = await fetch(apiUrl, { signal: AbortSignal.timeout(timeoutMs) });
-	if (!res.ok) throw new Error(`ZZZ api request failed: ${res.status}`);
-	const json = (await res.json()) as ZzzAnnListResponse;
+	const json = await fetchJson<ZzzAnnListResponse>(apiUrl, {
+		signal: AbortSignal.timeout(timeoutMs),
+	});
 	if (json.retcode !== 0) throw new Error(`ZZZ api error: ${json.message}`);
 	return handleZzzData(json);
 };
