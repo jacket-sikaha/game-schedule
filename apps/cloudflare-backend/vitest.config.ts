@@ -47,12 +47,11 @@ export default defineConfig({
             reportsDirectory: './coverage',
             // 只统计 src 下的 .ts 文件
             include: ['src/**/*.ts'],
-            // 排除测试文件、类型声明、测试辅助文件、废弃的旧 Redis 连接代码
+            // 排除测试文件、类型声明、测试辅助文件、入口胶水代码
             exclude: [
                 'src/**/*.test.ts',
                 'src/**/*.d.ts',
                 'src/__tests__/**',
-                'src/common/redis.ts',         // Redis 连接客户端，需集成环境
                 'src/index.ts',                // Worker 入口胶水代码
                 'src/router.ts',               // HTTP 路由，需 miniflare 集成测试
             ],

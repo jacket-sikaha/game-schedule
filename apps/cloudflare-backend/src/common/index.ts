@@ -1,7 +1,7 @@
 import { CFArgs } from '@/router';
 import dayjs from 'dayjs';
-import { IRequest, json, RequestHandler, ResponseHandler } from 'itty-router';
-import { getCachePolicy } from './cache-policy';
+import { IRequest, RequestHandler, ResponseHandler } from 'itty-router';
+import { getCacheTtl } from './cache-policy';
 import {
 	edgeCacheKey,
 	getEdgeCache,
@@ -10,7 +10,6 @@ import {
 	withHeader,
 	withStaleFallback,
 } from './edge-cache';
-import { getRedisClient } from './redis';
 
 export { runBatch } from './batch';
 export type { BatchFailure, BatchOptions, BatchResult } from './batch';
@@ -68,66 +67,25 @@ export const stableId = (
 export const getShanghaiDate = (date?: dayjs.ConfigType) => dayjs(date).tz('Asia/Shanghai');
 
 const CACHE_STATUS_HEADER = 'Cache-Status';
-/** Redis 只做 L2 兜底，命令级超时要短；外层再配合 commandTimeout。 */
-const REDIS_GET_TIMEOUT_MS = 700;
-
-const readRedis = async (key: string): Promise<CalendarActivityResult | null> => {
-	const redis = getRedisClient();
-	if (!redis) return null;
-	try {
-		const value = await Promise.race([
-			redis.get(key),
-			new Promise<null>((_, reject) =>
-				setTimeout(() => reject(new Error('Redis get timeout')), REDIS_GET_TIMEOUT_MS),
-			),
-		]);
-		return value ? (JSON.parse(value) as CalendarActivityResult) : null;
-	} catch (error) {
-		// Redis 是可选 L2，失败属于预期内的降级，不打印整段堆栈
-		console.warn('Redis get skipped:', (error as Error)?.message ?? error);
-		return null;
-	}
-};
-
-const writeRedis = async (key: string, data: CalendarActivityResult, ttl: number) => {
-	const redis = getRedisClient();
-	if (!redis) return;
-	try {
-		await redis.set(key, JSON.stringify(data), 'EX', ttl);
-	} catch (error) {
-		console.warn('Redis set skipped:', (error as Error)?.message ?? error);
-	}
-};
 
 /**
- * L1: Workers Cache（命中则整个 handler 不执行）
- * L2: Redis（仅策略表里标记为重接口的路由）
+ * Workers Cache 命中时直接返回，整个 handler 不执行。
+ * 未列出的路径（含 `ics/*`）直接放行，由各自路由处理。
  */
 export const checkCacheResults: RequestHandler<IRequest, CFArgs> = async (request: IRequest) => {
 	const path = new URL(request.url).pathname.slice(1);
-	const policy = getCachePolicy(path);
-	const redisTtl = policy.redis ?? 0;
+	const ttl = getCacheTtl(path);
 
-	if (policy.edge <= 0 && redisTtl <= 0) {
+	if (ttl <= 0) {
 		request._cacheStatus = 'BYPASS';
 		return;
 	}
 
-	if (policy.edge > 0) {
-		const cache = getEdgeCache();
-		const hit = cache ? await cache.match(edgeCacheKey(request)) : undefined;
-		if (hit) {
-			request._cacheStatus = 'HIT';
-			return withHeader(hit, CACHE_STATUS_HEADER, 'HIT');
-		}
-	}
-
-	if (redisTtl > 0) {
-		const data = await readRedis(path);
-		if (data) {
-			request._cacheStatus = 'HIT-REDIS';
-			return json(data, { status: 200, headers: { [CACHE_STATUS_HEADER]: 'HIT-REDIS' } });
-		}
+	const cache = getEdgeCache();
+	const hit = cache ? await cache.match(edgeCacheKey(request)) : undefined;
+	if (hit) {
+		request._cacheStatus = 'HIT';
+		return withHeader(hit, CACHE_STATUS_HEADER, 'HIT');
 	}
 
 	request._cacheStatus = 'MISS';
@@ -150,21 +108,19 @@ export const edgeInfo: ResponseHandler<Response, IRequest, CFArgs> = (res, req) 
 };
 
 /**
- * 只写不读：2xx 的 JSON 响应回填 L1，重接口再回填 L2。
- * 写入全部走 waitUntil，不阻塞响应；不再每请求 disconnect Redis。
+ * 只写不读：2xx 的 JSON 响应回填边缘缓存，并额外留一份 24h 的「上次成功」副本。
+ * 写入全部走 waitUntil，不阻塞响应。
  */
 export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (res, req, _env, ctx) => {
 	const path = new URL(req.url).pathname.slice(1);
-	// 命中任何一层时，handler 都没有真正执行，不需要再回填
-	if (req._cacheStatus === 'HIT' || req._cacheStatus === 'HIT-REDIS') return;
+	// 命中缓存时 handler 没有真正执行，不需要再回填
+	if (req._cacheStatus === 'HIT') return;
 
-	const policy = getCachePolicy(path);
-	const redisTtl = policy.redis ?? 0;
-	if (policy.edge <= 0 && redisTtl <= 0) return;
-
-	const cache = policy.edge > 0 ? getEdgeCache() : null;
+	const ttl = getCacheTtl(path);
+	if (ttl <= 0) return;
 
 	// 上游失败：优先返回上次成功的副本，避免把 500 直接抛给前端
+	const cache = getEdgeCache();
 	if (res.status >= 500) {
 		if (!cache) return;
 		return withStaleFallback(res, req, cache);
@@ -180,7 +136,7 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 	res.headers.set(CACHE_STATUS_HEADER, 'MISS');
 
 	// 空 data 不写缓存：上游瞬断时解析层会返回 200 + []，
-	// 一旦写进 L1/L2/兜底副本，后续轮询（含 iCal action）会在数分钟内持续拿到空日历。
+	// 一旦写进边缘缓存或兜底副本，后续轮询（含 iCal action）会在数分钟内持续拿到空日历。
 	// 只读一次 body，后面复用文本 / payload，避免多次 clone 流。
 	const bodyText = await res.clone().text();
 	let payload: CalendarActivityResult;
@@ -199,7 +155,7 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 		const cached = new Response(bodyText, res);
 		// s-maxage 只作用于共享缓存（Workers Cache / CDN），浏览器不缓存：
 		// 前端本来就有 react-query，刷新时应该回源而不是读到 5 分钟前的副本。
-		cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${policy.edge}`);
+		cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${ttl}`);
 		cached.headers.set(CACHE_STATUS_HEADER, 'MISS');
 		ctx?.waitUntil(
 			cache
@@ -215,18 +171,6 @@ export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (re
 			cache
 				.put(staleCacheKey(req), stale)
 				.catch((error) => console.error('Edge cache stale put error:', error)),
-		);
-	}
-
-	if (redisTtl > 0) {
-		ctx?.waitUntil(
-			(async () => {
-				try {
-					await writeRedis(path, payload, redisTtl);
-				} catch (error) {
-					console.error('Redis set error:', error);
-				}
-			})(),
 		);
 	}
 };

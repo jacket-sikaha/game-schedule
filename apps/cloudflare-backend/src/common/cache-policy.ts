@@ -1,39 +1,37 @@
 /**
- * 每个路由一行：edge = Workers Cache TTL（秒），redis = Redis L2 TTL（秒）。
- * 没列出的路径完全不缓存；ics 由 ical 模块自己管（KV + ETag）。
+ * 每个路由一行：Workers Cache 的 TTL（秒）。没列出的路径完全不缓存。
+ * `ics/*` 由 ical 模块自己管（KV + ETag），这里一律返回 0。
  *
- * 规则：冷路径 < 1s 只写 edge；> 1s 或自带 N+1 才加 redis，
- * 且 edge 必须短于 redis，否则两层同时过期，Redis 等于没用。
+ * 为什么没有 L2：Redis 在 ap-east-1，而 Worker 常在 AMS/BOS/ATL，
+ * 单条命令要付约 190ms 的跨洲 RTT，而边缘缓存命中只要 10–12ms。
+ * 在两层陈旧度相同的前提下（edge 命中不回填、L2 也不回填），edge 全面更优，
+ * 跨 colo 共享的收益不足以支撑一条跨洲依赖。测量与论证见
+ * docs/knowledge-base/01-Engineering/caching-strategy.md。
  */
-export interface CachePolicy {
-	edge: number;
-	redis?: number;
-}
+const TTL_SECONDS: Record<string, number> = {
+	// 单次上游，冷路径 ≤ 1s
+	zzz: 300,
+	endfield: 300,
+	genshin: 300,
+	starrail: 300,
+	ba: 300,
+	'ba-jp': 300,
+	nikke: 300,
+	cbjq: 300,
+	nte: 300,
+	pcr: 300,
 
-const NO_CACHE: CachePolicy = { edge: 0 };
-
-const POLICIES: Record<string, CachePolicy> = {
-	// ── 只走 L1：单次上游，冷路径 ≤ 1s ──
-	zzz: { edge: 300 },
-	endfield: { edge: 300 },
-	genshin: { edge: 300 },
-	starrail: { edge: 300 },
-	ba: { edge: 300 },
-	'ba-jp': { edge: 300 },
-	nikke: { edge: 300 },
-	cbjq: { edge: 300 },
-	nte: { edge: 300 },
-	pcr: { edge: 300 },
-
-	// ── L1 + L2：冷路径 > 1s，或列表之后还要逐条取详情 ──
-	fgo: { edge: 60, redis: 900 },
-	umamusume: { edge: 60, redis: 900 },
-	ak: { edge: 60, redis: 900 },
-	mc: { edge: 60, redis: 900 },
-	pns: { edge: 60, redis: 900 },
+	// 重接口：原来是 edge 60s + Redis 900s，实际陈旧上界本来就是 900s，
+	// 所以这里直接取 900s，去掉 Redis 后新鲜度契约不变。
+	fgo: 900,
+	umamusume: 900,
+	ak: 900,
+	mc: 900,
+	pns: 900,
 };
 
-export const getCachePolicy = (path: string): CachePolicy => {
-	if (path === 'ics' || path.startsWith('ics/')) return NO_CACHE;
-	return POLICIES[path] ?? NO_CACHE;
+/** 返回该路径的边缘缓存 TTL（秒），0 表示不走缓存。 */
+export const getCacheTtl = (path: string): number => {
+	if (path === 'ics' || path.startsWith('ics/')) return 0;
+	return TTL_SECONDS[path] ?? 0;
 };

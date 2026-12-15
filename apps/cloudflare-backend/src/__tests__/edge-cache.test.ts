@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { staleCacheKey, withStaleFallback } from '@/common/edge-cache'
+import { edgeCacheKey, staleCacheKey, withStaleFallback } from '@/common/edge-cache'
 import { storeCache } from '@/common'
 
 const fakeCache = (stale?: Response) =>
@@ -15,8 +15,20 @@ describe('staleCacheKey', () => {
   it('与正常 key 分开，且忽略 query string', () => {
     const a = staleCacheKey(new Request('https://x.test/zzz?cb=1'))
     const b = staleCacheKey(new Request('https://x.test/zzz'))
-    expect(a.url).toBe('https://x.test/__stale/zzz')
+    expect(a.url).toBe('https://cache-key.x.test/__stale/zzz')
     expect(a.url).toBe(b.url)
+  })
+})
+
+describe('edgeCacheKey', () => {
+  it('使用独立前缀，避免与当前请求 URL 冲突', () => {
+    const a = edgeCacheKey(new Request('https://x.test/zzz?cb=1'))
+    const b = edgeCacheKey(new Request('https://x.test/zzz'))
+
+    expect(a.url).toBe('https://cache-key.x.test/__cache/zzz')
+    expect(a.url).toBe(b.url)
+    expect(a.url).not.toBe('https://x.test/zzz')
+    expect(a.url).not.toBe(staleCacheKey(new Request('https://x.test/zzz')).url)
   })
 })
 
