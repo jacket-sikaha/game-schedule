@@ -4,7 +4,7 @@
 
 [![demo](https://img.shields.io/badge/demo-online-4FC08D)](https://gameevent-frontend.pages.dev/)
 
-[![DeepWiki Index](https://deepwiki.com/badge.svg)](https://deepwiki.com/jacket-sikaha/game-schedule)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/jacket-sikaha/game-schedule)
 
 ---
 
