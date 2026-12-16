@@ -214,7 +214,7 @@ ${showActivityOverview ? "Slide" : "Slide collapsed"}`}
   return (
     <>
       <div
-        className="flex border rounded-lg max-h-[30rem] min-h-[450px]"
+        className="flex min-w-[26rem] border rounded-lg max-h-[30rem] min-h-[450px]"
         style={{ ...style }}
       >
         {/* 活动概览列表 */}

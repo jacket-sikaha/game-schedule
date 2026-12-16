@@ -13,6 +13,7 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { Suspense, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import IcsSubscribeBanner from "./IcsSubscribeBanner";
 import { RouterLoading } from "./Loading";
 import { menuList } from "@/utils/menuConfig";
 
@@ -70,13 +71,18 @@ export default function ResponsiveDrawer(props: Props) {
     []
   );
 
+  const activeMenu = useMemo(
+    () => menuList.find((item) => item.path === loc.pathname),
+    [loc.pathname]
+  );
+
   const navTitle = useMemo(() => {
     return (
       <Typography variant="h6" noWrap component="div">
-        {menuList.find((item) => item.path === loc.pathname)?.name}
+        {activeMenu?.name}
       </Typography>
     );
-  }, [loc.pathname]);
+  }, [activeMenu]);
 
   const container =
     window !== undefined ? () => window().document.body : undefined;
@@ -171,11 +177,20 @@ export default function ResponsiveDrawer(props: Props) {
         component="main"
         sx={{
           flexGrow: 1,
+          minWidth: 0,
           p: 3,
           width: { sm: `calc(100% - ${drawerWidth}px)` },
           paddingTop: 8,
         }}
       >
+        {activeMenu?.icalKey && (
+          <IcsSubscribeBanner
+            key={activeMenu.icalKey}
+            gameKey={activeMenu.icalKey}
+            gameName={activeMenu.name}
+            gameIcon={activeMenu.icon}
+          />
+        )}
         <Suspense fallback={<RouterLoading />}>{children}</Suspense>
       </Box>
     </Box>
