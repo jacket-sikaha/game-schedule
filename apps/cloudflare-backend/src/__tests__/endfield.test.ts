@@ -411,11 +411,14 @@ describe('endfield', () => {
     })
 
     it('fetch 抛异常时返回空数组且不抛异常', async () => {
-      vi.stubGlobal('fetch', vi.fn(async () => {
+      const fetchMock = vi.fn(async () => {
         throw new Error('network down')
-      }))
+      })
+      vi.stubGlobal('fetch', fetchMock)
 
       await expect(getActivities('https://api.fz.wiki/example')).resolves.toEqual([])
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect((fetchMock.mock.calls[0] as any[])[1]?.signal).toBeInstanceOf(AbortSignal)
     })
 
     it('json 解析失败时返回空数组且不抛异常', async () => {

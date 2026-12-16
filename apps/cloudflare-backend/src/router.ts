@@ -1,8 +1,8 @@
-import { AutoRouter, cors, error, IRequest, json, StatusError } from 'itty-router';
+import { AutoRouter, error, IRequest, json, StatusError } from 'itty-router';
 import { getAKEventWithDetailTime } from './Arknights/util';
 import { BAData } from './ba/DataType';
 import { handleBAData } from './ba/util';
-import { CalendarActivityResult, checkCacheResults, edgeInfo, fetchJson, storeCache } from './common';
+import { applyWorkerCachePolicy, CalendarActivityResult, fetchJson } from './common';
 import { getFGOEventWithDetailTime, getImgBanner } from './fgo/util';
 import { GamekeeData } from './gamekee/DataType';
 import { handleGamekeeEvent } from './gamekee/util';
@@ -15,30 +15,17 @@ import { getZzzEventData } from './zzz/util';
 import { getUmamusumeEventData } from './umamusume/util';
 import { getIcsResponse, IcsEnv, isIcsGameKey } from './ical';
 
-// create the CORS pair
-const { preflight, corsify } = cors({
-	allowMethods: ['GET', 'PATCH', 'POST', 'OPTION'],
-	origin: [
-		'https://gameevent-frontend.pages.dev',
-		'http://localhost:5173',
-		'https://d7b65e5b.gameevent-frontend.pages.dev',
-		'https://gameevent.sikara.asia',
-		'https://ge.lee-sikaha.cloudns.ch',
-	],
-	// headers: {
-	//   'my-funky-header': 'is pretty funky indeed',
-	// },
-});
 export type CFArgs = [Env, ExecutionContext];
 
+/** 上游单次请求超过该时间就终止，避免异常长尾拖住请求；交给上层/缓存兜底。 */
+const STARRAIL_UPSTREAM_TIMEOUT_MS = 10_000;
+
 const router = AutoRouter<IRequest, CFArgs>({
-	before: [preflight], // <-- put preflight upstream
-	// finally: [corsify], // <-- put corsify downstream
-	finally: [corsify, storeCache, edgeInfo], // <-- put corsify downstream
+	// 缓存策略只负责响应头；CORS / X-Edge-Ingress 留在未缓存的 gateway。
+	finally: [applyWorkerCachePolicy],
 });
 
 router
-	.all('*', checkCacheResults)
 	// GET todos - just return some data!
 	.get('/todos', (_, env, ctx) => env.VITE_PCR_API)
 
@@ -68,7 +55,9 @@ router
 
 	.get('/starrail', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {
-			const starrail = await fetchJson<any>(env.VITE_STARRAIL_API);
+			const starrail = await fetchJson<any>(env.VITE_STARRAIL_API, {
+				signal: AbortSignal.timeout(STARRAIL_UPSTREAM_TIMEOUT_MS),
+			});
 			const data = starrail.data?.list.find((item: { type_id: number }) => item.type_id === 4);
 			return data;
 		} catch (error: any) {

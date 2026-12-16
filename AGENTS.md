@@ -13,8 +13,8 @@
 ## 代码地图
 
 - `apps/web-frontend`：React/Vite 前端和自定义日历组件。
-- `apps/cloudflare-backend`：Cloudflare Worker JSON API、游戏解析器和 Redis 中间件。
-- `apps/cloudflare-backend/src/ical`：iCal 协议生成、KV 读取和 Workers Cache 响应头。
+- `apps/cloudflare-backend`：Cloudflare Worker JSON API、游戏解析器和 Workers Caching 响应策略。
+- `apps/cloudflare-backend/src/ical`：iCal 协议生成、KV 读取和 iCal 响应头。
 - `apps/cloudflare-backend/scripts/generate-ics.mjs`：GitHub Actions 使用的 iCal 生成/发布脚本。
 - `.github/workflows/refresh-ical.yml`：每 2 小时刷新单游戏 iCal 快照。
 - `docs/knowledge-base`：项目知识入口、架构说明、运行手册和调研结论。
@@ -23,8 +23,10 @@
 
 - iCal 是单游戏 `ics:v1:<game>` KV 快照，不生成总日历。
 - `pcr` 已从 iCal 移除；原有 `/pcr` JSON API 和前端页面仍然保留。
-- JSON API 可以继续使用 Redis；`/ics/*` 必须绕过 Redis JSON 中间件。
-- 读取路径是 `Workers Cache -> KV`；KV 未命中时才允许走现场生成兜底。
+- JSON API 使用官方 Workers Caching，入口是未缓存 gateway，只有 `ActivityCache` 开启缓存；`/ics/*`、POST 和未知路由走 `ActivityDirect`，不进入 Workers Caching。
+- JSON API 的缓存命中由 Workers Caching 直接返回，未命中才执行 `ActivityCache` 并抓取上游；iCal 读取路径是 `ActivityDirect -> KV`，KV 未命中时才允许走现场生成兜底。
+- 空 `data`、非 JSON 和非 2xx 响应必须显式 `no-store`；缓存响应使用 `stale-while-revalidate=300` 和 `stale-if-error=86400`。
+- `/starrail` 和 `/endfield` 的上游请求超时为 10 秒，修改慢路由时不能删除超时保护。
 - 活动 UID 必须稳定，不能使用随机数或当前时间戳。
 - iCal 必须保持 CRLF、75 octets 折行、TEXT 转义和 UTC 输出。
 - 修改生成器后运行 iCal 测试；修改 Worker 后运行 dry-run。

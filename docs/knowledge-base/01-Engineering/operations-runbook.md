@@ -5,7 +5,7 @@ tags:
   - operations
   - runbook
 created: 2026-11-30
-updated: 2026-12-08
+updated: 2026-12-16
 ---
 
 # 运行与排障手册
@@ -49,6 +49,21 @@ pnpm ics:refresh
 
 不要把这些凭据写入仓库或日志。
 
+## Workers Caching 检查
+
+查看响应头里的 `Cf-Cache-Status` 和 `Age`：
+
+- `HIT` 表示直接使用缓存。
+- `MISS` 表示没有缓存条目，Worker 执行了抓取。
+- `EXPIRED` 表示缓存过期，Worker 重新生成成功。
+- `UPDATING` 表示先返回旧副本，后台正在刷新。
+- `STALE` 表示上游失败，返回了上次成功副本。
+- `BYPASS` 表示响应不可缓存，例如返回了 `no-store`。
+
+缓存命中时响应通常只有几毫秒到几十毫秒的 Worker 处理时间。部署后请求变慢时，先看 `Cf-Cache-Status` 是否变成 `MISS` 或 `EXPIRED`，再查上游请求耗时。`Cloudflare-CDN-Cache-Control` 会被 Cloudflare 消费，客户端只看到 `Cache-Control`。
+
+`/starrail` 和 `/endfield` 的上游请求超时是 10 秒。`/starrail` 超时返回 500 和 `no-store`；`/endfield` 超时进入 catch 返回空数组，空 `data` 同样返回 `no-store`。这两个结果都不会写入缓存。旧的 `cache-key.gebc.*` 请求应保持为 0。
+
 ## 常见故障
 
 ### KV 401
@@ -75,15 +90,14 @@ pnpm ics:refresh
 
 如果是 `/genshin`，Worker 会尽量把上游状态和响应摘要带入错误；当前上游偶发 500，需要区分临时故障和响应格式变化。
 
-Workflow 的 job 超时为 30 分钟，单游戏最多 3 次尝试，避免重试耗尽 job 时间。
+Workflow 的 job 超时为 20 分钟，单游戏最多 3 次尝试，避免重试耗尽 job 时间。
 
 ### iCal 报 `Generated calendar contains zero events`
 
 `/fgo`、`/endfield` 等接口返回 200 但 `data` 为空，通常是上游瞬时失败或结构漂移
 被解析层吞成空数组，不是 iCal 生成器本身的问题。当前处理：
 
-- Worker 不再缓存空 `data`（L1 / Redis / 24h 兜底副本都不写），并返回
-  `Cache-Control: no-store`；
+- Workers Caching 不缓存空 `data`，响应返回 `Cache-Control: no-store`；
 - `generate-ics.mjs` 把零事件视为可重试失败，按 `ICS_RETRY_BASE_MS` 退避重试
   （默认 3s、6s）；
 - 重试后仍为零，再检查上游接口与解析结构（如 fz.wiki 的 revision 结构、
@@ -100,7 +114,7 @@ Workflow 的 job 超时为 30 分钟，单游戏最多 3 次尝试，避免重�
 检查三层时间：
 
 1. KV 写入时间
-2. Workers Cache 的 `Cache-Control`
+2. iCal 响应的 `Cache-Control`，当前为 `max-age=1800` 加 `stale-while-revalidate=21600`
 3. 日历客户端自己的刷新间隔
 
 ## 发布检查
@@ -111,6 +125,7 @@ Workflow 的 job 超时为 30 分钟，单游戏最多 3 次尝试，避免重�
 4. 手动运行 `Refresh iCal Snapshots`。
 5. 用未缓存的 `/ics/<game>?cachebust=...` 请求验证 KV 读取。
 6. 用 ETag 条件请求验证 304。
+7. 请求 `/starrail`、`/endfield`，检查 `Cf-Cache-Status`、`Age`、状态码和 Worker Logs 中的超时情况。
 
 ## 相关
 

@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "knowledge-base/00-Home/Home.md",
+                "file": "knowledge-base/01-Engineering/redis-removal-decision.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "Home"
+              "title": "redis-removal-decision"
             }
           }
         ]
@@ -190,10 +190,15 @@
   },
   "active": "fd3e676c2667889a",
   "lastOpenFiles": [
-    "knowledge-base/docs-map.md",
-    "knowledge-base/02-Research/umamusume-cn-data-sources.md",
+    "knowledge-base/01-Engineering/caching-strategy.md",
+    "knowledge-base/02-Research/genshin-starrail-official-sources.md",
+    "knowledge-base/02-Research/ical-feasibility.md",
     "knowledge-base/02-Research/Research.md",
+    "knowledge-base/02-Research/roco-kingdom-world-data-sources.md",
+    "knowledge-base/02-Research/umamusume-cn-data-sources.md",
+    "knowledge-base/00-Home/project-map.md",
+    "knowledge-base/01-Engineering/system-overview.md",
     "knowledge-base/00-Home/Home.md",
-    "knowledge-base/00-Home/project-map.md"
+    "knowledge-base/docs-map.md"
   ]
 }

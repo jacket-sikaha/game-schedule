@@ -1,11 +1,28 @@
-# Game-Events-Calendar
+# Game-Events-Calendar 后端
 
-通过调用手游官网和 Wiki 的 API，实时获取各大手游活动信息并整理到日历中，助您轻松规划游戏时间。
+Cloudflare Worker 负责代理游戏官网、Wiki 和社区 API 的请求，把结果整理为统一的 `CalendarActivity[]` JSON，并提供单游戏 iCal 订阅。
 
-## 项目后台
+## 关键入口
 
-调用第三方API使用会有跨域问题，因此需要一个中转服务器解决问题。
+- `src/index.ts`：未缓存 gateway、缓存内层 `ActivityCache` 和旁路内层 `ActivityDirect`。
+- `src/router.ts`：游戏 JSON 路由和 iCal 路由。
+- `src/common/cache-policy.ts`：各路由的 Workers Caching TTL。
+- `src/common/edge-cache.ts`：缓存判定和响应头。成功响应使用 `stale-while-revalidate=300` 和 `stale-if-error=86400`。
+- `src/common/http.ts`：上游请求，默认要求 `br` 或 `gzip` 压缩。
+- `src/ical/`：iCal 生成、KV 快照、ETag 和 304 响应。
+- `scripts/generate-ics.mjs`：GitHub Actions 使用的 iCal 刷新脚本。
 
-这次采用Cloudfare worker设计，其免费提供相应的部署服务，但由于worker的服务域名都被墙了，国内用户需要翻墙或者用自己的域名进行代理访问。
+## 常用命令
 
-该项目可作为日后使用wrangler 开发或部署worker相关的服务模板
+```bash
+cd apps/cloudflare-backend
+pnpm dev
+pnpm test
+pnpm type-check
+pnpm build
+pnpm types
+pnpm deploy
+pnpm ics:refresh
+```
+
+`pnpm build` 只执行 `wrangler deploy --dry-run`。修改 `wrangler.toml` 后运行 `pnpm types` 更新 `worker-configuration.d.ts`。当前 JSON 缓存使用 Workers Caching，`/ics/*` 不进入 Workers Caching。

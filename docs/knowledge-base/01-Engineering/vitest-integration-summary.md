@@ -5,13 +5,13 @@ tags:
   - vitest
   - testing
 created: 2026-06-06
-updated: 2026-11-21
+updated: 2026-12-16
 ---
 
 # Vitest 接入总结
 
 > 项目：Game-Events-Calendar (pnpm monorepo + Turborepo)
-> 成果：86 用例 / 8 测试文件 / 覆盖率 77% / GitHub Actions 自动化
+> 成果：18 个测试文件 / 223 个用例 / 89.44% statements / 90.47% lines / GitHub Actions 自动化
 
 ---
 
@@ -33,7 +33,7 @@ describe('模块名', () => {
 
 | 场景 | 方案 | 位置 |
 |---|---|---|
-| 全局共享 mock（如 Redis） | `vi.mock('@/common/redis')` | `setup.ts` 统一管理 |
+| 全局共享 mock（如 `cloudflare:workers`） | `vi.mock(...)` | `setup.ts` 统一管理 |
 | 单文件 mock（如 fetch） | `vi.stubGlobal('fetch', mockFn)` | 测试文件 `beforeEach` |
 | 多次调用不同返回 | `mockResolvedValueOnce` 按顺序 | 测试用例内 |
 
@@ -63,7 +63,7 @@ expect(date.format(TIME_FORMAT)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
 
 ```ts
 coverage: {
-  enabled: process.env.CI === 'true',  // 本地不看，CI 才跑
+  enabled: true,                         // 本地和 CI 都生成覆盖率
   provider: 'v8',
   reporter: ['text', 'html', 'lcov'],  // 终端 + 浏览器 + Codecov
   exclude: [
@@ -72,7 +72,6 @@ coverage: {
     'src/__tests__/**',       // 测试辅助
     'src/index.ts',           // 入口胶水代码
     'src/router.ts',          // 路由（需集成测试）
-    'src/common/redis.ts',    // 数据库连接（需集成测试）
   ],
   thresholds: { lines: 60, branches: 50, functions: 50, statements: 60 },
 }
@@ -84,8 +83,8 @@ coverage: {
 
 | 环境 | 配置 | 效果 |
 |---|---|---|
-| 本地 | `configDefaults.reporters` | `default`（智能检测：终端用 default，AI 用 minimal）|
-| CI | `['html', 'junit', ...configDefaults.reporters]` | default + github-actions(PR 标注) + junit(XML) + html(交互报告) |
+| 本地 | `['html', ...configDefaults.reporters]` | `default` 加 HTML 报告 |
+| CI | `['html', 'junit', ...configDefaults.reporters]` | default、GitHub Actions 标注、JUnit XML 和 HTML 报告 |
 
 关键：**手动配 reporters 会覆盖 vitest 默认值**，用 `configDefaults.reporters` 叠加。
 
@@ -93,8 +92,8 @@ coverage: {
 
 ```ts
 retry: process.env.CI ? 2 : 0,                          // CI 重试 flaky test
-coverage.enabled: process.env.CI === 'true',             // 本地不看覆盖率
-reporters: process.env.CI ? [...extra, ...defaults] : defaults,
+coverage.enabled: true,                                  // 本地和 CI 都看覆盖率
+reporters: process.env.CI ? ['html', 'junit', ...configDefaults.reporters] : ['html', ...configDefaults.reporters],
 ```
 
 ---
@@ -104,7 +103,7 @@ reporters: process.env.CI ? [...extra, ...defaults] : defaults,
 ### 2.1 依赖安装
 
 ```bash
-# 根目录 — vitest 装为全局 devDependency
+# 根目录，安装 vitest 为全局 devDependency
 pnpm add -wD vitest @vitest/coverage-v8
 ```
 
@@ -114,7 +113,7 @@ pnpm add -wD vitest @vitest/coverage-v8
 根目录                         子项目（如 apps/cloudflare-backend）
 ├── package.json               ├── package.json
 │   "test": "turbo run test"   │   "test": "vitest run"
-├── turbo.json                  │   "test:ci": "vitest run --coverage"
+├── turbo.json                  │
 │   "test": { ... }            ├── vitest.config.ts  ← 详细配置放这里
 ├── .npmrc                     └── src/__tests__/
 │   shared-workspace-lockfile=true  ← 全局单锁文件
@@ -146,8 +145,8 @@ steps:
   2. pnpm/action-setup@v4
   3. setup-node@v4 (Node 20 + 22 矩阵)
   4. pnpm install --frozen-lockfile
-  5. turbo run test:ci --filter="@game-calendar/cloudflare-backend"
-  6. upload-artifact (coverage/ + test-report/)
+  5. turbo run test --filter="@game-calendar/cloudflare-backend"
+  6. upload-artifact (coverage/ + html/)
 ```
 
 ### 2.5 CI 产物
@@ -157,7 +156,7 @@ upload-artifact
   ├── coverage/index.html      ← 代码覆盖（行级绿/红标注）
   ├── coverage/lcov.info       ← 接入 Codecov/Coveralls
   ├── coverage/junit.xml       ← Actions 面板摘要
-  └── test-report/index.html   ← 测试结果交互 UI（搜索/过滤/覆盖率）
+  └── html/index.html          ← 测试结果交互 UI（搜索/过滤/覆盖率）
 ```
 
 ### 2.6 常见踩坑

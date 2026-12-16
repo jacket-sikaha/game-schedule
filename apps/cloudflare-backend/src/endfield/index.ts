@@ -4,6 +4,8 @@ import dayjs from 'dayjs';
 
 const BASE_URL = 'https://end.wiki';
 const BASE_URL2 = 'https://fz.wiki/wiki';
+/** 上游偶发挂起：超过该时间直接进入现有 catch，返回空数组而不是拖死请求。 */
+const UPSTREAM_TIMEOUT_MS = 10_000;
 
 export function parseActivities(html: string): CalendarActivityResult['data'] {
     const $ = cheerio.load(html);
@@ -72,7 +74,9 @@ function parseWikiTime(timeStr: string): dayjs.Dayjs | null {
 
 export const getActivities = async (url: string): Promise<CalendarActivityResult['data']> => {
     try {
-        const response = await fetchUpstream(url);
+        const response = await fetchUpstream(url, {
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
         if (!response.ok) {
             throw new Error(`API request failed: ${response.status}`);
         }

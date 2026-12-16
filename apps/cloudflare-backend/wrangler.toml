@@ -1,8 +1,33 @@
 name = "gebackend"                      # 对应你账号worker里的部署的项目名称
 main = "src/index.ts"
-compatibility_date = "2024-09-23"
+compatibility_date = "2025-11-17"
 send_metrics = true
 compatibility_flags = ["nodejs_compat"]
+
+# 官方 Workers Caching：缓存位于 Worker 之前，命中时完全不执行 Worker。
+# gateway（default）和 ActivityDirect 显式关闭缓存；只有 ActivityCache
+# 经过 lower/upper tier cache。
+[cache]
+enabled = true
+cross_version_cache = false
+
+[exports.default]
+type = "worker"
+
+  [exports.default.cache]
+  enabled = false
+
+[exports.ActivityCache]
+type = "worker"
+
+  [exports.ActivityCache.cache]
+  enabled = true
+
+[exports.ActivityDirect]
+type = "worker"
+
+  [exports.ActivityDirect.cache]
+  enabled = false
 
 # wrangler.toml (wrangler v3.88.0^)
 [observability]

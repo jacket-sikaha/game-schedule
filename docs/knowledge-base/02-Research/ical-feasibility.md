@@ -15,6 +15,8 @@ updated: 2026-11-21
 > 结论：**可行，但不能"在请求里现抓现拼"。必须走「定时预生成 + 缓存直出」架构。**
 > 本文所有平台限制均引自 Cloudflare 官方文档，客户端行为引自 Apple / Google / Microsoft 官方文档，代码结论均在本仓库实测。
 
+本文记录 2026-10-05 的调研。当前实现已经更新。iCal 使用 GitHub Actions 生成 KV 快照，读取走 `ActivityDirect` 和 KV 加 ETag；JSON API 使用 Workers Caching。当前架构见 [[01-Engineering/system-overview|系统架构与数据链路]] 和 [[01-Engineering/caching-strategy|缓存策略]]。
+
 ---
 
 ## 0. 一句话结论
@@ -252,7 +254,7 @@ const data = (await res.clone().json()) as CalendarActivityResult;
 
 1. **生成与读取彻底解耦**。Cron 负责抓（IO 不烧 CPU），`/ics` 只负责吐一个字符串。
 2. **按游戏拆分缓存**，而不是一个大文件。每个游戏一个 KV key（`ics:ak`、`ics:nte`…），Cron 里逐游戏更新；某个游戏抓挂了只影响它自己，其余照常。对外提供 `/ics`（全部）和 `/ics?games=ak,nte`（自选）两种。
-3. **不要用外部 Redis 做这层缓存**。现在 `src/common/redis.ts` 用 ioredis 连 Redis Labs，且**每次请求新建连接、`destroyRedisClient` 里再断开**；订阅端点会被大量客户端轮询，这条路既慢又脆。KV 是原生绑定、零网络握手。
+3. **不要用外部 Redis 做这层缓存**。调研时的 `src/common/redis.ts` 使用 ioredis 连接 Redis Labs，每次请求新建连接，并在 `destroyRedisClient` 中断开。该实现已在 2026 年 12 月删除。iCal 现在使用 KV 快照。
 4. **Free vs Paid 的建议**：
    - Free（10 ms CPU/次）：Cron 里跑 13 个游戏的**解析**很可能超 10 ms → 必须**把 CPU 摊薄**（每次 Cron 只处理 1–2 个游戏，用多个 Cron 触发器错峰，Free 有 5 个）；或者干脆只做"读缓存直出"，抓取放回 Github Actions（仓库已有 `.github/workflows/`）。
    - Paid（$5/月，30 s CPU）：**直接一次性跑完 13 个游戏，毫无压力**。对这个项目来说这是最省心的选择。

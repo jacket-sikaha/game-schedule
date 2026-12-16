@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getCacheTtl } from '@/common/cache-policy'
-import { edgeCacheKey } from '@/common/edge-cache'
+import { workerCacheKey } from '@/common/edge-cache'
 
 describe('getCacheTtl', () => {
   it('单次上游的轻接口取 300s', () => {
@@ -27,11 +27,11 @@ describe('getCacheTtl', () => {
   })
 })
 
-describe('edgeCacheKey', () => {
-  it('忽略 query string，避免 cachebust 参数产生无限缓存条目', () => {
-    const withQuery = edgeCacheKey(new Request('https://x.test/zzz?cb=123'))
-    const plain = edgeCacheKey(new Request('https://x.test/zzz'))
-    expect(withQuery.url).toBe('https://cache-key.x.test/__cache/zzz')
-    expect(plain.url).toBe(withQuery.url)
+describe('workerCacheKey', () => {
+  it('只保留 pathname，忽略 query 与 host', () => {
+    const withQuery = workerCacheKey(new Request('https://x.test/zzz?cb=123'))
+    const plain = workerCacheKey(new Request('https://y.test/zzz'))
+    expect(withQuery).toBe('/zzz')
+    expect(withQuery).toBe(plain)
   })
 })

@@ -1,121 +1,130 @@
-import { describe, expect, it, vi } from 'vitest'
-import { edgeCacheKey, staleCacheKey, withStaleFallback } from '@/common/edge-cache'
-import { storeCache } from '@/common'
+import { describe, expect, it } from 'vitest'
+import {
+  applyWorkerCachePolicy,
+  EDGE_CACHE_CONTROL_HEADER,
+  shouldUseWorkerCache,
+  STALE_IF_ERROR_SECONDS,
+  STALE_WHILE_REVALIDATE_SECONDS,
+  workerCacheKey,
+} from '@/common/edge-cache'
 
-const fakeCache = (stale?: Response) =>
-  ({ match: vi.fn(async () => stale) }) as unknown as Cache & { match: ReturnType<typeof vi.fn> }
-
-const errorResponse = () =>
-  new Response(JSON.stringify({ status: 500, error: 'upstream 522' }), {
-    status: 500,
-    headers: { 'content-type': 'application/json' },
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
   })
 
-describe('staleCacheKey', () => {
-  it('与正常 key 分开，且忽略 query string', () => {
-    const a = staleCacheKey(new Request('https://x.test/zzz?cb=1'))
-    const b = staleCacheKey(new Request('https://x.test/zzz'))
-    expect(a.url).toBe('https://cache-key.x.test/__stale/zzz')
-    expect(a.url).toBe(b.url)
-  })
-})
-
-describe('edgeCacheKey', () => {
-  it('使用独立前缀，避免与当前请求 URL 冲突', () => {
-    const a = edgeCacheKey(new Request('https://x.test/zzz?cb=1'))
-    const b = edgeCacheKey(new Request('https://x.test/zzz'))
-
-    expect(a.url).toBe('https://cache-key.x.test/__cache/zzz')
-    expect(a.url).toBe(b.url)
-    expect(a.url).not.toBe('https://x.test/zzz')
-    expect(a.url).not.toBe(staleCacheKey(new Request('https://x.test/zzz')).url)
+describe('workerCacheKey', () => {
+  it('忽略 query string，避免 cachebust 参数产生无限缓存条目', () => {
+    const withQuery = workerCacheKey(new Request('https://x.test/zzz?cb=123'))
+    const plain = workerCacheKey(new Request('https://x.test/zzz'))
+    expect(withQuery).toBe('/zzz')
+    expect(plain).toBe(withQuery)
   })
 })
 
-describe('withStaleFallback', () => {
-  it('上游 5xx 且有上次成功的副本时，返回副本并标记 STALE', async () => {
-    const cache = fakeCache(
-      new Response('{"code":200,"data":[]}', {
-        headers: { 'content-type': 'application/json' },
-      }),
+describe('shouldUseWorkerCache', () => {
+  it('只让策略表内的 GET/HEAD 进入缓存 entrypoint', () => {
+    expect(shouldUseWorkerCache(new Request('https://x.test/zzz'))).toBe(true)
+    expect(shouldUseWorkerCache(new Request('https://x.test/zzz?cb=1'))).toBe(true)
+    expect(shouldUseWorkerCache(new Request('https://x.test/zzz', { method: 'HEAD' }))).toBe(true)
+  })
+
+  it('非 GET/HEAD、非策略路径和 iCal 一律绕过缓存', () => {
+    expect(shouldUseWorkerCache(new Request('https://x.test/zzz', { method: 'POST' }))).toBe(false)
+    expect(shouldUseWorkerCache(new Request('https://x.test/ics/fgo'))).toBe(false)
+    expect(shouldUseWorkerCache(new Request('https://x.test/unknown'))).toBe(false)
+    expect(shouldUseWorkerCache(new Request('https://x.test/zzz/extra'))).toBe(false)
+  })
+})
+
+describe('applyWorkerCachePolicy', () => {
+  it('轻接口成功响应：浏览器 max-age=0，边缘 300s + SWR + 24h stale-if-error', async () => {
+    const body = '{"code":200,"data":[{"id":1}]}'
+    const response = new Response(body, {
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    })
+
+    const result = await applyWorkerCachePolicy(response, new Request('https://x.test/zzz?cb=1'))
+
+    expect(result).toBe(response)
+    expect(result.headers.get('Cache-Control')).toBe('public, max-age=0')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBe(
+      `public, max-age=300, stale-while-revalidate=${STALE_WHILE_REVALIDATE_SECONDS}, stale-if-error=${STALE_IF_ERROR_SECONDS}`,
+    )
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).not.toMatch(/s-maxage|must-revalidate|proxy-revalidate/)
+    expect(await result.text()).toBe(body)
+  })
+
+  it('重接口使用 900s 边缘 TTL', async () => {
+    const result = await applyWorkerCachePolicy(
+      jsonResponse({ code: 200, data: [{ id: 1 }] }),
+      new Request('https://x.test/fgo'),
     )
 
-    const result = await withStaleFallback(
-      errorResponse(),
-      new Request('https://x.test/zzz'),
-      cache,
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toContain('max-age=900')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toContain(
+      `stale-while-revalidate=${STALE_WHILE_REVALIDATE_SECONDS}`,
     )
+  })
 
-    expect(result.status).toBe(200)
-    expect(result.headers.get('Cache-Status')).toBe('STALE')
+  it('空 data 数组显式 no-store，避免固化空日历', async () => {
+    const response = jsonResponse({ code: 200, data: [] })
+    const result = await applyWorkerCachePolicy(response, new Request('https://x.test/fgo'))
+
+    expect(result.headers.get('Cache-Control')).toBe('no-store')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBeNull()
     expect(await result.text()).toBe('{"code":200,"data":[]}')
   })
 
-  it('没有副本时原样返回 5xx', async () => {
-    const original = errorResponse()
-    const result = await withStaleFallback(
-      original,
-      new Request('https://x.test/zzz'),
-      fakeCache(undefined),
+  it('500 响应显式 no-store', async () => {
+    const response = jsonResponse({ status: 500, error: 'upstream 522' }, 500)
+    const result = await applyWorkerCachePolicy(response, new Request('https://x.test/zzz'))
+
+    expect(result.headers.get('Cache-Control')).toBe('no-store')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBeNull()
+  })
+
+  it('非 JSON 与损坏 JSON 都显式 no-store，避免启发式缓存 2 小时', async () => {
+    const textResponse = new Response('plain text', {
+      headers: { 'content-type': 'text/plain' },
+    })
+    const textResult = await applyWorkerCachePolicy(textResponse, new Request('https://x.test/zzz'))
+    expect(textResult.headers.get('Cache-Control')).toBe('no-store')
+
+    const brokenResponse = new Response('{broken', {
+      headers: { 'content-type': 'application/json' },
+    })
+    const brokenResult = await applyWorkerCachePolicy(brokenResponse, new Request('https://x.test/zzz'))
+    expect(brokenResult.headers.get('Cache-Control')).toBe('no-store')
+  })
+
+  it('非 GET/HEAD 的已知路径也标 no-store', async () => {
+    const result = await applyWorkerCachePolicy(
+      jsonResponse({ code: 200, data: [{ id: 1 }] }),
+      new Request('https://x.test/zzz', { method: 'POST' }),
     )
 
-    expect(result).toBe(original)
-    expect(result.status).toBe(500)
+    expect(result.headers.get('Cache-Control')).toBe('no-store')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBeNull()
   })
 
-  it('2xx 不查缓存', async () => {
-    const cache = fakeCache(new Response('ignored'))
-    const ok = new Response('{"code":200,"data":[]}', { status: 200 })
-
-    const result = await withStaleFallback(ok, new Request('https://x.test/zzz'), cache)
-
-    expect(result).toBe(ok)
-    expect(cache.match).not.toHaveBeenCalled()
-  })
-})
-
-describe('storeCache', () => {
-  it('handler 抛 5xx 时返回 stale 副本，接线不会被 finally 链丢掉', async () => {
-    const stale = new Response('{"code":200,"data":[]}', {
-      headers: { 'content-type': 'application/json' },
+  it('ics/* 保留自己的 Cache-Control / ETag，不被缓存策略改写', async () => {
+    const response = new Response('BEGIN:VCALENDAR', {
+      headers: {
+        'content-type': 'text/calendar; charset=utf-8',
+        'Cache-Control': 'public, max-age=300, stale-while-revalidate=21600',
+        ETag: 'W/"abc"',
+      },
     })
-    const cache = { match: vi.fn(async () => stale), put: vi.fn(async () => {}) }
-    vi.stubGlobal('caches', { default: cache })
 
-    const request = new Request('https://x.test/zzz') as any
-    const response = new Response('{"status":500,"error":"upstream 522"}', {
-      status: 500,
-      headers: { 'content-type': 'application/json' },
-    })
-    const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as any
+    const result = await applyWorkerCachePolicy(response, new Request('https://x.test/ics/fgo'))
 
-    const result = await storeCache(response, request, {} as any, ctx)
-
-    expect(result.status).toBe(200)
-    expect(result.headers.get('Cache-Status')).toBe('STALE')
-    vi.unstubAllGlobals()
-  })
-
-  it('空 data 数组不写缓存（避免上游瞬断把空结果固化）', async () => {
-    const cache = { match: vi.fn(async () => undefined), put: vi.fn(async () => {}) }
-    vi.stubGlobal('caches', { default: cache })
-
-    const request = new Request('https://x.test/fgo') as any
-    request._cacheStatus = 'MISS'
-    const response = new Response('{"code":200,"data":[]}', {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })
-    const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as any
-
-    const result = await storeCache(response, request, {} as any, ctx)
-
-    // 早退不替换响应（与其它“不缓存”分支一致，由 finally 链保留原响应）
-    expect(result).toBeUndefined()
-    expect(response.status).toBe(200)
-    expect(response.headers.get('Cache-Control')).toBe('no-store')
-    expect(cache.put).not.toHaveBeenCalled()
-    expect(ctx.waitUntil).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
+    expect(result).toBe(response)
+    expect(result.headers.get('Cache-Control')).toBe(
+      'public, max-age=300, stale-while-revalidate=21600',
+    )
+    expect(result.headers.get('ETag')).toBe('W/"abc"')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBeNull()
   })
 })

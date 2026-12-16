@@ -38,3 +38,6 @@ pnpm-lock.yaml
 
 coverage/
 html/
+
+.pnpm-store/
+decisions.tsv

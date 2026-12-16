@@ -15,6 +15,7 @@ tags:
 - [[02-Research/nte-announcement-sources|异环公告数据源调研]]
 - [[02-Research/roco-kingdom-world-data-sources|洛克王国：世界数据源调研]]
 - [[02-Research/umamusume-cn-data-sources|闪耀！优俊少女数据源调研]]
+- [[02-Research/genshin-starrail-official-sources|原神 / 星穹铁道官方活动数据源调研]]
 
 ## 相关
 

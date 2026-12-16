@@ -1,79 +1,114 @@
 ---
-title: 缓存策略（Workers Cache + Redis L2）
+title: 缓存策略
 tags:
   - engineering
   - caching
   - performance
+updated: 2026-12-16
 ---
 
 # 缓存策略
 
-JSON API 的缓存从「全站 Redis 中间件」改成「按路由分层的两级缓存」。策略表在
-`apps/cloudflare-backend/src/common/cache-policy.ts`，改策略只改这一个文件。
+JSON API 使用 Cloudflare 官方 Workers Caching。TTL 表放在 `apps/cloudflare-backend/src/common/cache-policy.ts`。缓存判定和响应头写在 `apps/cloudflare-backend/src/common/edge-cache.ts`。入口拆分在 `apps/cloudflare-backend/src/index.ts`。
 
-## 为什么改
+## 请求链路
 
-2026-12 的实测（Cloudflare Worker 在 AMS/PHX，Redis 在 ap-east-1 香港）：
+1. 请求先进入默认导出的 gateway。[wrangler.toml](../../../apps/cloudflare-backend/wrangler.toml) 关闭了 gateway 的缓存，因此每个请求都会执行 gateway。
+2. gateway 处理 `OPTIONS` 预检，并按当前请求的 `Origin` 计算 CORS 响应头。
+3. gateway 调用 `shouldUseWorkerCache()` 判断是否走缓存。只有 `GET` 或 `HEAD`，且路径在 TTL 表中大于 0 时，才调用 `ctx.exports.ActivityCache`。
+4. gateway 给 `ActivityCache` 传入 `cf.cacheKey = pathname`。Workers Caching 用它替换缓存键中的 path 和 query，所以 `?cb=` 等参数不会生成新缓存条目。host 不进入 Workers Caching 的缓存键。
+5. 可缓存请求在进入 `ActivityCache` 前先经过 Workers Caching。命中时平台直接返回缓存响应，`ActivityCache` 和 router 都不执行。未命中时 `ActivityCache` 调用 router，router 执行对应游戏路由，并在 `finally` 阶段调用 `applyWorkerCachePolicy()` 写响应头。
+6. `/ics/*`、`POST` 请求、未知路由和不在 TTL 表中的路径由 gateway 调用 `ActivityDirect`。`ActivityDirect` 在 Wrangler 配置中关闭缓存，因此跳过 Workers Caching 的层查找。
+7. 响应返回 gateway 后，gateway 再补 CORS 和 `X-Edge-Ingress`。CORS 不写进缓存内层，避免某个 Origin 的响应头随共享缓存返回给其他 Origin。
 
-| 指标 | 数值 |
-|---|---:|
-| 新建 Redis 连接 + TLS + AUTH + 首次 GET | **1.7–1.9s** |
-| 复用连接后的单条命令 | ~0.19s |
-| `GET /zzz-404`（只做一次 Redis GET，不做任何业务） | **1.72–1.80s** |
-| `GET /zzz` 缓存命中 | 1.69–2.71s |
-| `/zzz` 上游直连 | 0.17–0.23s |
-| `/endfield` 上游直连 | ~0.35s |
+## Wrangler 配置
 
-结论：旧实现每个请求 `new Redis()` + `disconnect()`，等于把 1.9s 的握手成本
-摊到每个请求上；对上游只要 0.2–0.4s 的接口，缓存反而是负收益。
+| 配置 | 当前值 | 作用 |
+| --- | --- | --- |
+| `compatibility_date` | `2025-11-17` | `ctx.exports` 从该日期起默认启用 |
+| `compatibility_flags` | `["nodejs_compat"]` | Node 兼容层 |
+| `[cache] enabled` | `true` | 打开 Workers Caching |
+| `cross_version_cache` | `false` | 新部署使用独立缓存，回滚版本会恢复旧版本配置 |
+| `exports.default.cache.enabled` | `false` | gateway 每次执行 |
+| `exports.ActivityCache.cache.enabled` | `true` | 可缓存路由进入 Workers Caching |
+| `exports.ActivityDirect.cache.enabled` | `false` | 旁路路由不查询缓存 |
 
-## 分层
+## 响应头
 
-```
-请求 → Workers Cache（per-colo，命中时 handler 完全不执行）
-         └ 未命中 → Redis（仅策略表标记的重接口）
-                     └ 未命中 → 上游 + 解析
-```
+| 响应类型 | `Cache-Control` | `Cloudflare-CDN-Cache-Control` |
+| --- | --- | --- |
+| TTL 表内的 2xx JSON，且 `data` 不是空数组 | `public, max-age=0` | `public, max-age=<300\|900>, stale-while-revalidate=300, stale-if-error=86400` |
+| 空 `data` 数组 | `no-store` | 删除 |
+| 非 2xx、非 JSON、JSON 解析失败 | `no-store` | 删除 |
+| TTL 表外路径，包括 `/ics/*` | 不修改，由路由自己设置 | 不修改 |
 
-响应头 `Cache-Status` 取值：`HIT`（边缘）、`HIT-REDIS`（Redis）、`MISS`、`BYPASS`。
+浏览器端使用 `max-age=0`，前端通过 react-query 刷新数据。边缘缓存使用优先级更高的 `Cloudflare-CDN-Cache-Control`，该响应头由 Cloudflare 消费，不返回给客户端。
 
-## 策略表
+不要添加 `s-maxage`、`must-revalidate` 或 `proxy-revalidate`。这些指令会禁用 `stale-while-revalidate` 和 `stale-if-error`。
 
-| 路由 | 边缘 TTL | Redis TTL | 依据 |
-|---|---:|---:|---|
-| `zzz` `endfield` `genshin` `starrail` `ba` `ba-jp` `nikke` `cbjq` `nte` `pcr` | 300s | — | 单次上游，冷路径 ≤ ~2s |
-| `fgo` `umamusume` | 60s | 900s | cron 聚合，冷 5–11s |
-| `ak` | 60s | 900s | 列表 + 每条详情（N+1） |
-| `mc` `pns` | 60s | 900s | 库街区多次请求 |
-| `ics/*` | — | — | 由 ical 模块自己管（KV + ETag） |
+`stale-while-revalidate=300` 让过期请求先拿旧副本，再由 Cloudflare 在后台刷新。2026-12-16 的生产实测中，`/endfield` 在缓存年龄 317 秒时返回 `200`、`Cf-Cache-Status: UPDATING` 和 `Age: 317`；11 秒后再次请求返回 `200`、`Cf-Cache-Status: HIT` 和 `Age: 9`，说明后台刷新已完成。
 
-规则：**冷路径 < 1s 只走边缘缓存；> 1s 才加 Redis**。L1 TTL 必须短于 L2，
-否则两层同时过期，Redis 等于没用。
+`stale-if-error=86400` 在 Worker 返回 5xx 或抛错时使用上次成功副本，最多覆盖过期后 24 小时。这个配置替代了旧的独立 stale cache key。
 
-## 实现要点
+`Cloudflare-CDN-Cache-Control` 的 TTL 之后还有 300 秒的 `stale-while-revalidate` 窗口，因此数据在正常刷新前的最大陈旧时间比 TTL 多 300 秒。当前 TTL 为 300 秒或 900 秒，对应最大陈旧窗口为 600 秒或 1200 秒。发生上游错误时，`stale-if-error` 的兜底窗口仍为 24 小时。
 
-- Redis 客户端改为 isolate 级单例（`src/common/redis.ts`），不再每请求建连/断开。
-- `connectTimeout: 1500`、`commandTimeout: 800`、外层 race 700ms，
-  `enableOfflineQueue: false`：连不上立即失败并走上游。
-- 连接重试 5 次后进入 30s 冷却，避免每个请求都触发一轮重连。
-- 必须给 ioredis 挂 `error` 监听，否则未处理的 `error` 事件会变成 500。
-- 缓存写入全部走 `ctx.waitUntil`，不阻塞响应。
-- 边缘缓存 key 只用 `origin + pathname`，忽略 query，避免 `?cb=` 产生无限条目。
-- 只缓存 2xx 的 JSON，避免把 500/522 缓存 5 分钟。
-- 空 `data` 数组不写任何一层（L1 / Redis / 24h 兜底副本），并显式返回
-  `Cache-Control: no-store`：上游瞬断常被解析层吞成 `200 + []`，一旦缓存，
-  iCal 刷新和前端轮询会在 5–15 分钟内持续拿到空结果。
+## 空响应和错误
 
-## 实测效果（本地 `wrangler dev`）
+Workers Caching 会对没有 `Cache-Control` 的 200 响应应用 2 小时启发式缓存。不能靠省略响应头来跳过缓存，必须显式返回 `no-store`。
 
-| 请求 | 改前 | 改后 |
-|---|---:|---:|
-| `/zzz` 冷 | ~4.2s（2s GET 超时 + 2s SET 超时） | 0.25s |
-| `/zzz` 热 | — | **0.012s** |
-| `/genshin` 热 | ~1.8s | 0.012s |
-| `/fgo` 冷（本地 Redis 不可达） | ~6.8s | 2.8s（Redis 立即失败 + cron） |
+空 `data` 数组不进入缓存。上游瞬断常被解析成 `200 + []`，如果写入缓存，前端和 iCal 刷新会持续拿到空结果。当前 `applyWorkerCachePolicy()` 会给这类响应设置 `Cache-Control: no-store`。
+
+非 2xx、非 JSON、JSON 解析失败和非 GET/HEAD 响应同样设置 `no-store`。`/starrail` 的 10 秒超时返回 500，响应不会被缓存，但已有的过期缓存条目仍可由 `stale-if-error` 兜底。
+
+## TTL 策略
+
+| 路由 | 边缘 TTL | 依据 |
+| --- | ---: | --- |
+| `zzz`、`endfield`、`genshin`、`starrail`、`ba`、`ba-jp`、`nikke`、`cbjq`、`nte`、`pcr` | 300 秒 | 单次上游，冷路径通常小于 2 秒 |
+| `fgo`、`umamusume`、`ak`、`mc`、`pns` | 900 秒 | 列表加详情或多次上游请求，原 L2 陈旧上界为 900 秒 |
+| `ics/*` | 0 | iCal 模块使用 KV 快照和 ETag，不进入 Workers Caching |
+
+`getCacheTtl()` 只匹配 TTL 表中的完整路径，不做前缀匹配。新增或调整路由时，只改 `cache-policy.ts` 和对应测试。
+
+## 慢路由保护
+
+| 路由          | 代码                                                         | 行为                                                                                                 |
+| ----------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `/starrail` | `src/router.ts` 中的 `STARRAIL_UPSTREAM_TIMEOUT_MS = 10_000` | 上游超过 10 秒会中止请求。超时进入路由 catch，返回 500 和 `no-store`。过期缓存存在时由 Workers Caching 的 `stale-if-error` 返回旧数据。 |
+| `/endfield` | `src/endfield/index.ts` 中的 `UPSTREAM_TIMEOUT_MS = 10_000`  | 上游超过 10 秒会中止请求。超时进入原有 catch，返回空数组，随后被缓存策略标记为 `no-store`。                                           |
+| `/genshin`  | `src/router.ts` 和 `src/genshin/announcement.ts`            | 正文请求预算为 3000 毫秒，不重试。正文失败时回退公告列表。                                                                   |
+| FGO、优俊少女    | `src/fgo/util.ts`、`src/umamusume/util.ts`                  | 详情请求使用 `runBatch`，并发上限为 4，单条请求有超时，单条失败不影响其余活动。                                                     |
+|             |                                                            |                                                                                                    |
+
+`/cbjq` 目前使用列表请求加 `Promise.all` 拉取全部详情，详情请求没有统一超时和并发上限。这是后续需要补齐的慢路由保护点。
+
+## 缓存键和版本
+
+Workers Caching 的缓存键包含入口、path、query、`ctx.props` 和 Worker 版本。host 不进入缓存键。`workerCacheKey()` 只返回 pathname，因此不同 host 和带 `?cb=` 的请求会共享同一个缓存条目。
+
+`cross_version_cache = false` 表示每次部署的缓存互相隔离。新版本冷启动，旧版本缓存不会继续返回。关闭缓存不会自动清理已有条目；需要主动清理时使用 `ctx.cache.purge()`。
+
+可缓存请求未命中时，gateway 和 `ActivityCache` 各执行一次，Worker invocation 计数会高于客户端请求数。命中时 `ActivityCache` 不执行，gateway 仍会执行，用于处理 CORS 和诊断头。
+
+## 验证
+
+本地 Vitest 验证缓存路径判断、响应头、空数据回退和超时处理。`wrangler dev` 也能验证 gateway 到 `ctx.exports` 的调用和响应头。两者都不模拟 Workers Caching 的命中、后台刷新和分层缓存行为，因此上线后需要看真实响应的 `Cf-Cache-Status` 和 `Age`。
+
+2026-12-16 的生产校验结果：
+
+- `/endfield`：缓存年龄 317 秒时返回 `200`、`CF-Cache-Status: UPDATING`；11 秒后返回 `200`、`CF-Cache-Status: HIT`、`Age: 9`。
+- `/starrail`：上游挂起时在约 10.0 秒返回 `500`、`CF-Cache-Status: BYPASS`、`Cache-Control: no-store`。
+- `/endfield` 超时请求在约 10.0 秒返回 `200`，随后正常请求在 2.18 秒填充缓存，下一次命中缓存。
+- 旧的 `cache-key.*` 内部请求已经为 0。
+
+## 历史
+
+旧实现使用 `caches.default` 手动 `match` 和 `put`，并生成 `/__cache/*` 与 `/__stale/*` key。内部 `cache-key.*` host 在 2026-12-15 上午的 8 小时窗口里仍有 88 次 504，共 320 次请求。2026-12-15 切换到官方 Workers Caching 后，这个 host 的请求归零。
+
+2026-12-16 增加 `stale-while-revalidate=300`，并给 `/starrail`、`/endfield` 加上游 10 秒超时。Redis 已在 2026-12 删除，原因见 [[01-Engineering/redis-removal-decision|去掉 Redis 的决策记录]]。
 
 ## 相关
 
+- [[01-Engineering/redis-removal-decision|去掉 Redis 的决策记录]]
 - [[01-Engineering/system-overview|系统架构与数据链路]]
 - [[01-Engineering/operations-runbook|运行与排障手册]]

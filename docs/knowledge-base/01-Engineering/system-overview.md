@@ -5,7 +5,7 @@ tags:
   - architecture
   - data-flow
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-16
 ---
 
 # 系统架构与数据链路
@@ -34,9 +34,12 @@ Worker 的主要约定：
 
 - `GET /pcr`、`/genshin`、`/starrail` 等返回统一活动列表。
 - FGO、闪耀！优俊少女依赖 Vercel cron 代理的列表和详情接口。
-- `checkCacheResults` 按 pathname 查 Redis。
-- `destroyRedisClient` 在正常 JSON 响应后回写 Redis，默认 TTL 为 300 秒。
-- 非 JSON 响应不会进入 Redis JSON 缓存路径。
+- 默认导出为未缓存 gateway，可缓存 GET/HEAD 通过 `ctx.exports.ActivityCache` 进入官方 Workers Caching，
+  其它请求（含 `/ics/*`、POST、未知路由）走缓存关闭的 `ActivityDirect`。
+- `applyWorkerCachePolicy` 按 `common/cache-policy.ts` 写
+  `Cache-Control` / `Cloudflare-CDN-Cache-Control`；空 `data`、非 JSON、非 2xx 均 `no-store`。
+- CORS 与 `X-Edge-Ingress` 在 gateway 缓存之后添加，不写进共享缓存。
+- 缓存响应带 `stale-while-revalidate=300` 和 `stale-if-error=86400`；`/starrail`、`/endfield` 上游请求带 10 秒超时。
 
 详细路由和数据源见 [项目 README](../../../README.md) 与 [iCal 可行性分析](../02-Research/ical-feasibility.md)。
 
@@ -62,8 +65,8 @@ GitHub Actions
 ```text
 日历客户端
   → GET /ics/<game>
-  → Workers Cache 命中：直接返回
-  → 未命中：Worker 读取 ics:v1:<game>
+  → ActivityDirect 旁路（不进 Workers Caching）
+  → Worker 读取 ics:v1:<game>
   → text/calendar + ETag + Cache-Control
 ```
 
@@ -72,18 +75,18 @@ GitHub Actions
 - 单游戏一个 key，不维护总日历。
 - 当前 14 个 iCal 游戏，PCR 暂时不进入 iCal。
 - KV TTL 为 6 小时，允许错过刷新周期。
-- Workers Cache 的客户端缓存头为 30 分钟，KV 负责冷路径兜底。
+- iCal 响应使用 KV 快照，`Cache-Control` 为 `public, max-age=1800, stale-while-revalidate=21600`。KV TTL 为 6 小时，负责冷路径兜底。
 - `ETag` 使用生成文本的确定性 hash。
 
 ## 错误分层
 
-| 层 | 典型状态 | 排查方向 |
-|---|---|---|
-| 浏览器 | 前端请求失败 | Worker CORS、网络、前端超时 |
-| Worker JSON API | 500 | 上游状态、JSON 解析、游戏模块异常 |
-| Vercel 代理 | 504 | Bilibili 上游超时、Vercel 执行时间 |
-| iCal KV 写入 | 400/401 | namespace ID 格式、KV Edit 权限、token 作用域 |
-| iCal 生成 | 500/超时 | Worker JSON API、上游响应体、Actions 日志 |
+| 层               | 典型状态    | 排查方向                                 |
+| --------------- | ------- | ------------------------------------ |
+| 浏览器             | 前端请求失败  | Worker CORS、网络、前端超时                  |
+| Worker JSON API | 500     | 上游状态、JSON 解析、游戏模块异常                  |
+| Vercel 代理       | 504     | Bilibili 上游超时、Vercel 执行时间            |
+| iCal KV 写入      | 400/401 | namespace ID 格式、KV Edit 权限、token 作用域 |
+| iCal 生成         | 500/超时  | Worker JSON API、上游响应体、Actions 日志     |
 
 生成脚本会记录非 2xx 响应的 `Content-Type`、`Retry-After` 和截断后的响应体摘要，避免只看到“failed: 500”。
 

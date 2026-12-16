@@ -1,65 +1,111 @@
 /**
- * Workers Cache（Cache API）辅助函数。
+ * Workers Caching（官方缓存，位于 Worker 之前）的响应策略辅助函数。
  *
- * 只做两件事：把请求归一化成稳定的缓存 key、给缓存响应补一个状态头。
- * 缓存命中时直接返回，handler 完全不会执行。
+ * 旧实现使用 Cache API（caches.default）手动 match/put；现在改由
+ * Wrangler `[cache] enabled = true` + 内层 entrypoint 托管缓存，Worker
+ * 只负责：
+ * 1. 决定哪些请求走缓存 entrypoint；
+ * 2. 给可缓存的 2xx JSON 响应写 Cache-Control / Cloudflare-CDN-Cache-Control。
+ *
+ * 注意：Workers Caching 命中时不会进入 Worker，因此这里的请求头策略
+ * 只在 miss 时执行；CORS 和 X-Edge-Ingress 由外层 gateway 在缓存之后添加。
  */
+
+import { getCacheTtl } from './cache-policy';
+
+export const EDGE_CACHE_CONTROL_HEADER = 'Cloudflare-CDN-Cache-Control';
+
+/** 「上次成功」副本在过期后仍可兜底 24 小时。 */
+export const STALE_IF_ERROR_SECONDS = 86_400;
 
 /**
- * 正常/兜底缓存 key 使用独立 host：`cache-key.<原 hostname>`。
- *
- * 1. 不能直接用 `${origin}${pathname}`：会和当前 in-flight 请求同 URL，导致 504。
- * 2. 只把 path 换成 `/__cache` 仍会被 `gebc.../*` 路由回 Worker；把 host 换成
- *    同 zone 下没有 Worker 路由的 `cache-key.<hostname>`，cache lookup 不再经过 Worker。
- * Cache API 只用 URL 当 key，不需要该域名可解析；query string 仍不参与 key，
- * 避免 ?cb=xxx 产生无限条目。
+ * 缓存过期后允许先返回旧副本，再在后台刷新。
+ * 5 分钟足够覆盖当前偶发 10–40 秒的上游长尾，同时限制正常陈旧窗口。
  */
-const CACHE_KEY_HOST_PREFIX = 'cache-key.';
-const CACHE_KEY_PREFIX = '/__cache';
-const STALE_CACHE_KEY_PREFIX = '/__stale';
+export const STALE_WHILE_REVALIDATE_SECONDS = 300;
 
-const cacheKeyOrigin = (url: URL): string => `https://${CACHE_KEY_HOST_PREFIX}${url.hostname}`;
+/**
+ * 归一化缓存 key：只保留 pathname，丢弃 query string。
+ *
+ * gateway 通过 ctx.exports 调用缓存 entrypoint 时，把它放进 cf.cacheKey。
+ * 这样 `?cb=...` / `?cachebust=...` 不会产生无限缓存条目；host 本身不进入
+ * Workers Caching 的 cache key。
+ */
+export const workerCacheKey = (request: Request): string => new URL(request.url).pathname;
 
-export const edgeCacheKey = (request: Request): Request => {
-	const url = new URL(request.url);
-	return new Request(`${cacheKeyOrigin(url)}${CACHE_KEY_PREFIX}${url.pathname}`, { method: 'GET' });
+/** 只有策略表里登记、且方法为 GET/HEAD 的请求才走缓存 entrypoint。 */
+export const shouldUseWorkerCache = (request: Request): boolean => {
+	const method = request.method.toUpperCase();
+	if (method !== 'GET' && method !== 'HEAD') return false;
+	const path = workerCacheKey(request).slice(1);
+	return getCacheTtl(path) > 0;
 };
 
-/** 「上次成功」副本的 key：与正常 key 分开，TTL 更长，只在上游失败时使用。 */
-export const staleCacheKey = (request: Request): Request => {
-	const url = new URL(request.url);
-	return new Request(`${cacheKeyOrigin(url)}${STALE_CACHE_KEY_PREFIX}${url.pathname}`, { method: 'GET' });
+const disableCaching = (response: Response): Response => {
+	// Workers Caching 会对没有 Cache-Control 的 200 响应套用 2 小时启发式缓存，
+	// 所以不能只是“不设置”，必须显式 no-store。
+	response.headers.set('Cache-Control', 'no-store');
+	response.headers.delete(EDGE_CACHE_CONTROL_HEADER);
+	return response;
 };
 
-/** 上次成功副本保留 24 小时：足够覆盖上游故障窗口，又不至于长期展示过期活动。 */
-export const STALE_TTL_SECONDS = 86_400;
+/**
+ * 给内层路由响应写入缓存策略。
+ *
+ * - 2xx + JSON + 非空 data：浏览器 max-age=0，边缘按策略表缓存，
+ *   并允许在 Worker 返回 5xx / 抛错时用上次成功的副本兜底 24h。
+ * - 空 data、非 JSON、解析失败、非 2xx：显式 no-store。
+ * - 策略表之外的路径（`ics/*` 等）：完全不改响应头，由路由自己管理。
+ */
+export const applyWorkerCachePolicy = async (
+	response: Response,
+	request: Request,
+): Promise<Response> => {
+	const path = workerCacheKey(request).slice(1);
+	const ttl = getCacheTtl(path);
+	if (ttl <= 0) return response;
 
-/** 返回当前环境的 Cache API；在 Node/测试环境下可能不存在。 */
-export const getEdgeCache = (): Cache | null => {
-	try {
-		return typeof caches !== 'undefined' && caches.default ? caches.default : null;
-	} catch {
-		return null;
+	const method = request.method.toUpperCase();
+	if (method !== 'GET' && method !== 'HEAD') return disableCaching(response);
+
+	if (response.status < 200 || response.status >= 300) {
+		return disableCaching(response);
 	}
+
+	const contentType = response.headers.get('content-type') ?? '';
+	// 只缓存 JSON：文本、日历、二进制响应不走这条链路。
+	if (!contentType.includes('application/json')) {
+		return disableCaching(response);
+	}
+
+	// 只读一次 body 判断是否为空；返回给调用方的仍是原始 response。
+	let payload: { data?: unknown } | undefined;
+	try {
+		payload = JSON.parse(await response.clone().text()) as { data?: unknown };
+	} catch {
+		return disableCaching(response);
+	}
+
+	// 空 data 不进入缓存：上游瞬断常被解析层吞成 200 + []，
+	// 一旦被 Workers Caching 按启发式/显式 TTL 保存，会持续返回空日历。
+	if (Array.isArray(payload?.data) && payload.data.length === 0) {
+		return disableCaching(response);
+	}
+
+	// 浏览器不缓存（前端已有 react-query）；边缘用更高优先级的
+	// Cloudflare-CDN-Cache-Control 单独设置 TTL，并对浏览器隐藏该头。
+	// 不要用 s-maxage / must-revalidate / proxy-revalidate：它们会禁用 stale-if-error。
+	response.headers.set('Cache-Control', 'public, max-age=0');
+	response.headers.set(
+		EDGE_CACHE_CONTROL_HEADER,
+		`public, max-age=${ttl}, stale-while-revalidate=${STALE_WHILE_REVALIDATE_SECONDS}, stale-if-error=${STALE_IF_ERROR_SECONDS}`,
+	);
+	return response;
 };
 
-/** 复制响应并覆写一个头；Cache API 返回的 Response 头是不可变的。 */
+/** 复制响应并覆写一个头；用于 gateway 给缓存命中/未命中响应补诊断头。 */
 export const withHeader = (response: Response, name: string, value: string): Response => {
 	const copy = new Response(response.body, response);
 	copy.headers.set(name, value);
 	return copy;
-};
-
-/**
- * 上游失败（5xx）时返回上一次成功的结果，而不是把 500 抛给前端。
- * 没有副本时原样返回错误响应。
- */
-export const withStaleFallback = async (
-	response: Response,
-	request: Request,
-	cache: Cache,
-): Promise<Response> => {
-	if (response.status < 500) return response;
-	const stale = await cache.match(staleCacheKey(request)).catch(() => undefined);
-	return stale ? withHeader(stale, 'Cache-Status', 'STALE') : response;
 };

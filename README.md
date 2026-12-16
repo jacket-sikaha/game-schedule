@@ -13,7 +13,7 @@
 - 前端使用 React + Vite，部署在 Cloudflare Pages。
 - 后端使用 Cloudflare Workers，负责 CORS、数据抓取、解析和统一输出。
 - 常规游戏由 Worker 直接访问上游接口；FGO、闪耀！优俊少女通过独立的 Vercel Next.js 代理访问 Bilibili，因为部分上游会屏蔽 Cloudflare 出口 IP。
-- Worker 使用 Redis 做短时响应缓存，减少重复抓取。
+- Worker 使用官方 Workers Caching 缓存 JSON 响应，命中时由 Cloudflare 直接返回缓存。
 - FGO 和闪耀！优俊少女仍采用“列表 + 详情”的 N+1 抓取方式；上游没有一次性返回完整日程的单接口。
 - 当前传输层是 HTTP/JSON，没有使用 gRPC。现有瓶颈主要是上游详情请求数量和冷缓存，而不是 Worker 与 cron 代理之间的序列化方式。
 
@@ -26,7 +26,7 @@
 | 前端数据 | react-query 3、Axios |
 | 路由与日期 | react-router-dom 6、dayjs |
 | Worker | Cloudflare Workers、itty-router 5 |
-| Worker 缓存 | Redis / ioredis |
+| Worker 缓存 | Workers Caching（Wrangler `[cache]`，gateway 加内层 entrypoint） |
 | 解析 | cheerio、正则与 HTML 文本提取 |
 | cron 代理 | Next.js 16、Vercel Functions |
 | 工程化 | pnpm 12、Turborepo、Vitest 4 |
@@ -42,7 +42,7 @@
                    │ HTTPS / JSON
 ┌──────────────────▼───────────────────┐
 │ Cloudflare Worker                     │
-│ itty-router + Redis 响应缓存          │
+│ itty-router + Cache 响应缓存          │
 └──────────┬───────────────────┬────────┘
            │                   │
            │ 大部分游戏         │ FGO / 闪耀！优俊少女
@@ -92,20 +92,22 @@ interface CalendarActivity {
 
 日历组件自行实现，未使用第三方日历库，核心包括：
 
-- **层级分配算法**（`levelAssignment`）：按活动开始时间排序，优先复用已经结束的层级，没有可用层级时才新增一行，减少行数膨胀。
-- **周视图事件定位**（`calculateEventPosition`）：计算活动在当前周网格中的 `left`（起始列偏移）和 `width`（跨列数），精确渲染时间条。
-- **双视图模式**：左侧显示活动概览列表，右侧显示月历和周网格；两侧都支持折叠或展开。
-- **已结束活动处理**：概览列表把已结束活动移到后面，并增加删除线和“已结束”标记。
-- **图片预览**：使用 Ant Design `Image` 组件展示 Banner，支持点击预览。
+- `levelAssignment` 按活动开始时间排序。它优先复用已经结束的层级，没有可用层级时才新增一行，减少行数膨胀。
+- `calculateEventPosition` 计算活动在当前周网格中的 `left` 和 `width`，用于渲染时间条。
+- 页面左侧显示活动概览列表，右侧显示月历和周网格。两侧都支持折叠或展开。
+- 概览列表把已结束活动移到后面，并增加删除线和“已结束”标记。
+- Banner 使用 Ant Design `Image` 组件展示，支持点击预览。
 
 ### 性能优化
 
-- **Redis 缓存中间件**：Worker 自动按 pathname 检查 Redis；命中则直接返回，未命中时在响应阶段回写缓存，默认 TTL 为 `300s`。
-- **详情缓存**：FGO、闪耀！优俊少女的 cron 详情代理缓存期已延长到 `24h`。
-- **React.lazy + Suspense**：游戏页面按路由懒加载，减少首屏 JS 体积。
-- **Vite Gzip 压缩**：构建产物自动生成 `.gz` 文件，减小传输体积。
-- **Edge 部署**：Worker 运行在 Cloudflare 边缘节点，降低接口访问延迟。
-- **快速失败**：FGO、闪耀！优俊少女在代理超时时返回 504，前端关闭自动重试并提供手动重新加载。
+- Worker 把请求拆成未缓存 gateway 和内层 entrypoint。可缓存 `GET`、`HEAD` 请求进入 `ActivityCache`，由 Workers Caching 在 Worker 外查缓存；命中时业务路由不执行。TTL 见 `common/cache-policy.ts`，轻接口 300 秒，重接口 900 秒。
+- 缓存响应使用 `stale-while-revalidate=300`，过期请求先返回旧副本并在后台刷新。上游失败时使用 `stale-if-error=86400` 返回上次成功副本。
+- `/starrail` 和 `/endfield` 的上游请求使用 10 秒超时。`/genshin` 正文校准请求使用 3 秒预算，失败时回退公告列表。
+- FGO 和闪耀！优俊少女的 cron 详情代理缓存期为 `24h`。
+- 游戏页面使用 `React.lazy` 和 `Suspense` 按路由懒加载，减少首屏 JS 体积。
+- 构建产物自动生成 `.gz` 文件，减小传输体积。
+- Worker 运行在 Cloudflare 边缘节点，降低接口访问延迟。
+- FGO 和闪耀！优俊少女在代理超时时返回 504。前端关闭自动重试，并提供手动重新加载按钮。
 
 ## 已接入游戏
 
@@ -164,13 +166,17 @@ interface CalendarActivity {
 
 ## 缓存与超时
 
-### Worker Redis 缓存
+### Worker JSON 缓存
 
-- Worker 通过 `checkCacheResults` 按请求 pathname 查询 Redis。
-- 命中时直接返回缓存结果；未命中时，在响应完成后写回缓存。
-- Redis 默认 TTL 为 `300s`。
-- Redis 读取和写入都有 `2s` 超时，Redis 异常不会无限阻塞 Worker。
-- 只有正常响应会进入缓存，超时错误不会被缓存。
+- 默认导出的 gateway 关闭缓存，每个请求都会执行，用于处理 `OPTIONS`、CORS 和路由分流。
+- 可缓存 `GET`、`HEAD` 请求通过 `ctx.exports.ActivityCache` 进入官方 Workers Caching。缓存键使用 pathname，忽略 query 和 host。
+- `/ics/*`、`POST` 和未知路由走关闭缓存的 `ActivityDirect`，不查询 Workers Caching。
+- TTL 由 `common/cache-policy.ts` 决定：轻接口 300 秒，重接口 900 秒。
+- 可缓存响应使用 `Cloudflare-CDN-Cache-Control: public, max-age=<TTL>, stale-while-revalidate=300, stale-if-error=86400`。浏览器收到 `Cache-Control: public, max-age=0`。
+- 空 `data`、非 JSON、非 2xx 响应显式返回 `Cache-Control: no-store`，不会写入缓存。
+- `cross_version_cache = false`，新部署使用独立缓存。关闭缓存不会清理已有条目，需要时使用 `ctx.cache.purge()`。
+
+详细设计见 [docs/knowledge-base/01-Engineering/caching-strategy.md](docs/knowledge-base/01-Engineering/caching-strategy.md)。
 
 ### 前端错误处理
 
@@ -200,7 +206,7 @@ GET /ics/nte
 GET /ics/umamusume
 ```
 
-每个入口只返回对应游戏的日历，不维护总日历。响应类型为 `text/calendar; charset=utf-8`，并通过 Workers Cache 提供 ETag、缓存头；KV 快照带有 `generatedAt` metadata 时还会返回 Last-Modified。
+每个入口只返回对应游戏的日历，不维护总日历。响应类型为 `text/calendar; charset=utf-8`。`/ics/*` 走 `ActivityDirect` 旁路，不进入 Workers Caching，由 Worker 从 KV 读取快照并设置 ETag 和 `Cache-Control`。KV 快照带有 `generatedAt` metadata 时还会返回 Last-Modified。
 
 快照保存在 KV：
 
@@ -287,7 +293,7 @@ game-schedule/
 │   └── cloudflare-backend/           # Cloudflare Workers API
 │       ├── src/
 │       │   ├── __tests__/            # 后端 Vitest 测试
-│       │   ├── common/               # Redis、时间、稳定 ID 等公共逻辑
+│       │   ├── common/               # 缓存策略、CORS、请求、时间、稳定 ID 等公共逻辑
 │       │   ├── Arknights/            # 明日方舟
 │       │   ├── ba/                   # 蔚蓝档案
 │       │   ├── endfield/             # 明日方舟：终末地
@@ -298,8 +304,8 @@ game-schedule/
 │       │   ├── snowbreak/            # 尘白禁区
 │       │   ├── umamusume/            # 闪耀！优俊少女（通过 cron 代理）
 │       │   ├── zzz/                  # 绝区零
-│       │   ├── index.ts              # Worker 入口
-│       │   └── router.ts             # 路由、CORS、Redis 中间件
+│       │   ├── index.ts              # gateway、ActivityCache、ActivityDirect 入口
+│       │   └── router.ts             # 游戏路由和响应缓存头策略
 │       ├── scripts/wrangler.mjs
 │       ├── vitest.config.ts
 │       └── wrangler.toml
@@ -326,13 +332,15 @@ Functions:  50%
 Lines:      60%
 ```
 
-最近一次本地后端测试结果：
+2026-12-16 本地后端测试结果：
 
 ```text
-Statements: 86.26%
-Branches:   77.69%
-Functions:  84.48%
-Lines:      87.41%
+Test Files: 18 passed
+Tests:      223 passed
+Statements: 89.44%
+Branches:   77.31%
+Functions:  91.15%
+Lines:      90.47%
 ```
 
 运行后端测试和覆盖率：
@@ -354,6 +362,8 @@ GitHub Actions 的测试任务在 Node 20 和 Node 22 上运行，并上传覆�
 
 ## 开发记录
 
+- 2026/12 将 JSON API 切换到官方 Workers Caching，增加 `stale-while-revalidate=300`，并为 `/starrail`、`/endfield` 增加 10 秒上游超时。
+- 2026/12 删除 Redis 缓存实现，iCal 继续使用 KV 快照加 ETag。
 - 2026/11 完成 FGO、闪耀！优俊少女的 Vercel cron 代理链路，详情缓存延长到 24 小时。
 - 2026/11 增加详情请求主动超时、504 响应和前端手动重试，避免 react-query 自动重试拖长等待。
 - 2026/11 增加 FGO/优俊少女标题候选筛选及 cron 聚合接口实验，生产 Worker 尚未切换到 `/events`。

@@ -19,10 +19,12 @@ tags:
 
 - [[00-Home/project-map|项目地图：系统与学习路径]]
 - [[01-Engineering/system-overview|系统架构与数据链路]]
+- [[01-Engineering/caching-strategy|缓存策略]]
 - [[01-Engineering/operations-runbook|运行与排障手册]]
 - [[01-Engineering/vitest-integration-summary|Vitest 接入总结]]
 - [[02-Research/ical-feasibility|iCal 订阅可行性分析]]
 - [[02-Research/nte-announcement-sources|异环公告数据源调研]]
+- [[02-Research/genshin-starrail-official-sources|原神 / 星穹铁道官方活动数据源调研]]
 
 ## 仓库入口
 

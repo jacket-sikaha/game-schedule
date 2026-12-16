@@ -1,19 +1,19 @@
 import { CFArgs } from '@/router';
 import dayjs from 'dayjs';
-import { IRequest, RequestHandler, ResponseHandler } from 'itty-router';
-import { getCacheTtl } from './cache-policy';
-import {
-	edgeCacheKey,
-	getEdgeCache,
-	staleCacheKey,
-	STALE_TTL_SECONDS,
-	withHeader,
-	withStaleFallback,
-} from './edge-cache';
+import { IRequest, ResponseHandler } from 'itty-router';
+import { withHeader } from './edge-cache';
 
 export { runBatch } from './batch';
 export type { BatchFailure, BatchOptions, BatchResult } from './batch';
 export { fetchJson, fetchUpstream } from './http';
+export {
+	applyWorkerCachePolicy,
+	EDGE_CACHE_CONTROL_HEADER,
+	shouldUseWorkerCache,
+	STALE_IF_ERROR_SECONDS,
+	withHeader,
+	workerCacheKey,
+} from './edge-cache';
 
 export declare interface CalendarActivityResult {
 	code: number;
@@ -66,31 +66,6 @@ export const stableId = (
 
 export const getShanghaiDate = (date?: dayjs.ConfigType) => dayjs(date).tz('Asia/Shanghai');
 
-const CACHE_STATUS_HEADER = 'Cache-Status';
-
-/**
- * Workers Cache 命中时直接返回，整个 handler 不执行。
- * 未列出的路径（含 `ics/*`）直接放行，由各自路由处理。
- */
-export const checkCacheResults: RequestHandler<IRequest, CFArgs> = async (request: IRequest) => {
-	const path = new URL(request.url).pathname.slice(1);
-	const ttl = getCacheTtl(path);
-
-	if (ttl <= 0) {
-		request._cacheStatus = 'BYPASS';
-		return;
-	}
-
-	const cache = getEdgeCache();
-	const hit = cache ? await cache.match(edgeCacheKey(request)) : undefined;
-	if (hit) {
-		request._cacheStatus = 'HIT';
-		return withHeader(hit, CACHE_STATUS_HEADER, 'HIT');
-	}
-
-	request._cacheStatus = 'MISS';
-};
-
 export const logger: ResponseHandler = (response, request) => {
 	console.log(response.body, request.url, 'at', new Date().toLocaleString());
 };
@@ -105,72 +80,4 @@ export const logger: ResponseHandler = (response, request) => {
 export const edgeInfo: ResponseHandler<Response, IRequest, CFArgs> = (res, req) => {
 	const ingress = (req as any).cf?.colo ?? 'unknown';
 	return withHeader(res, 'X-Edge-Ingress', ingress);
-};
-
-/**
- * 只写不读：2xx 的 JSON 响应回填边缘缓存，并额外留一份 24h 的「上次成功」副本。
- * 写入全部走 waitUntil，不阻塞响应。
- */
-export const storeCache: ResponseHandler<Response, IRequest, CFArgs> = async (res, req, _env, ctx) => {
-	const path = new URL(req.url).pathname.slice(1);
-	// 命中缓存时 handler 没有真正执行，不需要再回填
-	if (req._cacheStatus === 'HIT') return;
-
-	const ttl = getCacheTtl(path);
-	if (ttl <= 0) return;
-
-	// 上游失败：优先返回上次成功的副本，避免把 500 直接抛给前端
-	const cache = getEdgeCache();
-	if (res.status >= 500) {
-		if (!cache) return;
-		return withStaleFallback(res, req, cache);
-	}
-
-	if (res.status < 200 || res.status >= 300) return;
-
-	const contentType = res.headers.get('content-type') ?? '';
-	// 只缓存 JSON：文本、日历、二进制响应不走这条链路
-	if (!contentType.includes('application/json')) return;
-
-	// 让客户端也能看到这一轮是缓存未命中
-	res.headers.set(CACHE_STATUS_HEADER, 'MISS');
-
-	// 空 data 不写缓存：上游瞬断时解析层会返回 200 + []，
-	// 一旦写进边缘缓存或兜底副本，后续轮询（含 iCal action）会在数分钟内持续拿到空日历。
-	// 只读一次 body，后面复用文本 / payload，避免多次 clone 流。
-	const bodyText = await res.clone().text();
-	let payload: CalendarActivityResult;
-	try {
-		payload = JSON.parse(bodyText) as CalendarActivityResult;
-	} catch {
-		return;
-	}
-	if (Array.isArray(payload?.data) && payload.data.length === 0) {
-		// 显式 no-store，连 CDN / 浏览器也不留副本
-		res.headers.set('Cache-Control', 'no-store');
-		return;
-	}
-
-	if (cache) {
-		const cached = new Response(bodyText, res);
-		// s-maxage 只作用于共享缓存（Workers Cache / CDN），浏览器不缓存：
-		// 前端本来就有 react-query，刷新时应该回源而不是读到 5 分钟前的副本。
-		cached.headers.set('Cache-Control', `public, max-age=0, s-maxage=${ttl}`);
-		cached.headers.set(CACHE_STATUS_HEADER, 'MISS');
-		ctx?.waitUntil(
-			cache
-				.put(edgeCacheKey(req), cached)
-				.catch((error) => console.error('Edge cache put error:', error)),
-		);
-
-		// 同时留一份长 TTL 的“上次成功”副本，供上游故障时兜底
-		const stale = new Response(bodyText, res);
-		stale.headers.set('Cache-Control', `public, max-age=0, s-maxage=${STALE_TTL_SECONDS}`);
-		stale.headers.set(CACHE_STATUS_HEADER, 'STALE');
-		ctx?.waitUntil(
-			cache
-				.put(staleCacheKey(req), stale)
-				.catch((error) => console.error('Edge cache stale put error:', error)),
-		);
-	}
 };
