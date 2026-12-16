@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/web-frontend/**'
       - '.github/workflows/publish.yml'
+  workflow_dispatch:
 
 jobs:
   publish:
