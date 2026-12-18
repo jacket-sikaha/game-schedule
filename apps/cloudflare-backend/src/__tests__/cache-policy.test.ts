@@ -4,9 +4,13 @@ import { workerCacheKey } from '@/common/edge-cache'
 
 describe('getCacheTtl', () => {
   it('单次上游的轻接口取 300s', () => {
-    for (const route of ['zzz', 'endfield', 'genshin', 'starrail', 'ba', 'ba-jp', 'nikke', 'cbjq', 'nte', 'pcr']) {
+    for (const route of ['zzz', 'genshin', 'starrail', 'ba', 'ba-jp', 'nikke', 'cbjq', 'nte', 'pcr']) {
       expect(getCacheTtl(route), route).toBe(300)
     }
+  })
+
+  it('endfield 按小时级轮询客户端对齐到 900s', () => {
+    expect(getCacheTtl('endfield')).toBe(900)
   })
 
   it('重接口取 900s（与原 L2 的陈旧上界一致）', () => {

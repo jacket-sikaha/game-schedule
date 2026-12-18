@@ -11,7 +11,7 @@
 const TTL_SECONDS: Record<string, number> = {
 	// 单次上游，冷路径 ≤ 1s
 	zzz: 300,
-	endfield: 300,
+	endfield: 900,
 	genshin: 300,
 	starrail: 300,
 	ba: 300,

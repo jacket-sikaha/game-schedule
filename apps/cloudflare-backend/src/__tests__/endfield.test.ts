@@ -403,25 +403,40 @@ describe('endfield', () => {
       expect(await getActivities('https://api.fz.wiki/example')).toEqual([])
     })
 
-    // ── 网络异常 ──
-    it('HTTP 非 2xx 时返回空数组且不抛异常', async () => {
-      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500 }) as unknown as Response))
+    // ── 网络异常：失败必须抛出，交给缓存层 stale-if-error 兜底 ──
+    it('HTTP 非 2xx 时抛出业务错误（触发 stale-if-error）', async () => {
+      const fetchMock = vi.fn(async () => ({ ok: false, status: 500 }) as unknown as Response)
+      vi.stubGlobal('fetch', fetchMock)
 
-      await expect(getActivities('https://api.fz.wiki/example')).resolves.toEqual([])
+      await expect(getActivities('https://api.fz.wiki/example')).rejects.toThrow('API request failed: 500')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
-    it('fetch 抛异常时返回空数组且不抛异常', async () => {
+    it('第一次超时、第二次成功时返回数据（重试生效）', async () => {
+      const payload = buildPayload([newStyleNode(makeActivity({ activityId: 'retry-ok' }))])
+      const fetchMock = vi.fn()
+        .mockImplementationOnce(async () => {
+          throw new Error('upstream hang')
+        })
+        .mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => payload }) as unknown as Response)
+      vi.stubGlobal('fetch', fetchMock)
+
+      const result = await getActivities('https://api.fz.wiki/example')
+
+      expect(result.map((a) => a.id)).toEqual(['retry-ok'])
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+    it('fetch 抛异常时重试一次后抛出（触发 stale-if-error）', async () => {
       const fetchMock = vi.fn(async () => {
         throw new Error('network down')
       })
       vi.stubGlobal('fetch', fetchMock)
 
-      await expect(getActivities('https://api.fz.wiki/example')).resolves.toEqual([])
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect((fetchMock.mock.calls[0] as any[])[1]?.signal).toBeInstanceOf(AbortSignal)
+      await expect(getActivities('https://api.fz.wiki/example')).rejects.toThrow('network down')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
     })
 
-    it('json 解析失败时返回空数组且不抛异常', async () => {
+    it('json 解析失败时抛出（触发 stale-if-error）', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => ({
         ok: true,
         status: 200,
@@ -430,7 +445,7 @@ describe('endfield', () => {
         },
       }) as unknown as Response))
 
-      await expect(getActivities('https://api.fz.wiki/example')).resolves.toEqual([])
+      await expect(getActivities('https://api.fz.wiki/example')).rejects.toThrow('invalid json')
     })
   })
 })

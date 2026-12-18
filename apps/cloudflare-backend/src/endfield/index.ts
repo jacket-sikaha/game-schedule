@@ -4,8 +4,9 @@ import dayjs from 'dayjs';
 
 const BASE_URL = 'https://end.wiki';
 const BASE_URL2 = 'https://fz.wiki/wiki';
-/** 上游偶发挂起：超过该时间直接进入现有 catch，返回空数组而不是拖死请求。 */
-const UPSTREAM_TIMEOUT_MS = 10_000;
+/** 上游偶发挂起：单次 4s 超时，快速重试一次，让 stale-if-error 有机会兜底而不是拖满 10s。 */
+const UPSTREAM_TIMEOUT_MS = 4_000;
+const UPSTREAM_RETRY_DELAY_MS = 300;
 
 export function parseActivities(html: string): CalendarActivityResult['data'] {
     const $ = cheerio.load(html);
@@ -72,11 +73,29 @@ function parseWikiTime(timeStr: string): dayjs.Dayjs | null {
     return dayjs(`${year}-${month}-${day} ${hour}:${minute}:${second}`);
 }
 
+const fetchUpstreamWithRetry = async (url: string): Promise<Response> => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+            await new Promise((resolve) => setTimeout(resolve, UPSTREAM_RETRY_DELAY_MS));
+        }
+        try {
+            const response = await fetchUpstream(url, {
+                signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+            });
+            // 非 2xx 不在这里重试：直接返回，由调用方抛业务错误。
+            // 重试只针对超时/网络错误这类“挂起”型失败。
+            return response;
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError;
+};
+
 export const getActivities = async (url: string): Promise<CalendarActivityResult['data']> => {
     try {
-        const response = await fetchUpstream(url, {
-            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-        });
+        const response = await fetchUpstreamWithRetry(url);
         if (!response.ok) {
             throw new Error(`API request failed: ${response.status}`);
         }
@@ -141,7 +160,10 @@ export const getActivities = async (url: string): Promise<CalendarActivityResult
             })
             .filter(Boolean) as CalendarActivityResult['data'];
     } catch (error) {
+        // 上游失败（超时/网络/非 2xx）必须抛出去，交给 Workers Caching 的
+        // stale-if-error 返回旧副本；吞成空数组会把空日历直接漏给客户端。
+        // 空数组只允许来自“解析成功但确实没有活动”的分支。
         console.error('Failed to fetch endfield activities:', error);
-        return [];
+        throw error instanceof Error ? error : new Error(String(error));
     }
 };

@@ -9,6 +9,8 @@ const DETAIL_CONCURRENCY = 4;
 /** 单个详情请求的上限：成功的通常在 2s 内，超过 6s 基本就是 cron 在排队。 */
 const DETAIL_TIMEOUT_MS = 6_000;
 const DETAIL_RETRY_DELAY_MS = 300;
+/** 列表请求上限：详情已有 6s 超时，列表也补上，避免整页挂起拖死 /umamusume。 */
+const LIST_TIMEOUT_MS = 8_000;
 
 const eventTitleCandidate =
 	/活动|赛事|招募|养成奖励|纪念|转队|开放|赠礼|赠送|发放|举办|登场|上架|演出|解锁|更新|公开|获奖|限定任务|预告|公测/;
@@ -133,7 +135,9 @@ export const getUmamusumeEventData = async (
 
 	for (let i = 0; i < pages; i++) {
 		listUrl.searchParams.set('pageNum', String(pageNo));
-		const res = await fetchUpstream(listUrl.toString());
+		const res = await fetchUpstream(listUrl.toString(), {
+			signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
+		});
 		if (!res.ok) throw new Error(`Umamusume api request failed: ${res.status}`);
 		const json = (await res.json()) as UmamusumeNewsResponse;
 		if (json.code !== 0) throw new Error(`Umamusume api error: ${json.code}`);
