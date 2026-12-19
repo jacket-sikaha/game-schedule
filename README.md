@@ -1,6 +1,6 @@
 # Game Events Calendar
 
-> 多游戏活动日历聚合器。通过 Cloudflare Worker 统一接入游戏官网、Wiki 和社区 API，将活动整理为日历视图展示。
+> 多游戏活动日历聚合器。Cloudflare Worker 统一接入游戏官网、Wiki 和社区 API，将活动整理为日历视图展示。
 
 [![demo](https://img.shields.io/badge/demo-online-4FC08D)](https://gameevent-frontend.pages.dev/)
 
@@ -11,11 +11,11 @@
 ## 项目概览
 
 - 前端使用 React + Vite，部署在 Cloudflare Pages。
-- 后端使用 Cloudflare Workers，负责 CORS、数据抓取、解析和统一输出。
-- 常规游戏由 Worker 直接访问上游接口；FGO、闪耀！优俊少女通过独立的 Vercel Next.js 代理访问 Bilibili，因为部分上游会屏蔽 Cloudflare 出口 IP。
-- Worker 使用官方 Workers Caching 缓存 JSON 响应，命中时由 Cloudflare 直接返回缓存。
-- FGO 和闪耀！优俊少女仍采用“列表 + 详情”的 N+1 抓取方式；上游没有一次性返回完整日程的单接口。
-- 当前传输层是 HTTP/JSON，没有使用 gRPC。现有瓶颈主要是上游详情请求数量和冷缓存，而不是 Worker 与 cron 代理之间的序列化方式。
+- 后端使用 Cloudflare Workers，提供 JSON API、单游戏 iCal 订阅和远程 MCP 服务。
+- 常规游戏由 Worker 直接访问上游接口。FGO 和闪耀！优俊少女通过独立的 Vercel Next.js 代理访问 Bilibili，因为部分上游会屏蔽 Cloudflare 出口 IP。
+- Worker 使用官方 Workers Caching 缓存 JSON 响应。命中时由 Cloudflare 直接返回缓存。
+- FGO 和闪耀！优俊少女仍采用列表与详情的 N+1 抓取方式。上游没有一次性返回完整日程的单接口。
+- 现有 JSON API 使用 HTTP/JSON。MCP 服务使用无状态 Streamable HTTP。当前瓶颈主要是上游详情请求数量和冷缓存，不在 Worker 与 cron 代理之间的序列化方式。
 
 ## 技术栈
 
@@ -26,53 +26,40 @@
 | 前端数据 | react-query 3、Axios |
 | 路由与日期 | react-router-dom 6、dayjs |
 | Worker | Cloudflare Workers、itty-router 5 |
-| Worker 缓存 | Workers Caching（Wrangler `[cache]`，gateway 加内层 entrypoint） |
+| Worker 缓存 | Workers Caching，使用 Wrangler `[cache]`、gateway 和内层 entrypoint |
+| MCP | `@modelcontextprotocol/server` 2.6.0、`zod` 4.6.7 |
 | 解析 | cheerio、正则与 HTML 文本提取 |
 | cron 代理 | Next.js 16、Vercel Functions |
 | 工程化 | pnpm 12、Turborepo、Vitest 4 |
-| 部署 | GitHub Actions → Cloudflare Pages；Worker 通过 Wrangler 部署 |
+| 部署 | GitHub Actions 部署前端到 Cloudflare Pages；Worker 通过 Wrangler 部署 |
 
 ## 架构概览
 
 ```text
-┌──────────────────────────────────────┐
-│ React + Vite SPA                     │
-│ Cloudflare Pages                     │
-└──────────────────┬───────────────────┘
-                   │ HTTPS / JSON
-┌──────────────────▼───────────────────┐
-│ Cloudflare Worker                     │
-│ itty-router + Cache 响应缓存          │
-└──────────┬───────────────────┬────────┘
-           │                   │
-           │ 大部分游戏         │ FGO / 闪耀！优俊少女
-           ▼                   ▼
-  官方 / Wiki / 社区 API    Vercel Next.js 代理
-           │                   │
-           │                   ▼
-           │             Bilibili API
-           │             列表 + 详情接口
-           ▼                   │
-      统一活动数据格式 ◄────────┘
-           │
-           ▼
-     CalendarActivity[]
+React + Vite SPA ──HTTPS / JSON──┐
+MCP 客户端 / Codex ──POST /mcp───┴──> Cloudflare Worker gateway
+                                         ├─ GET / HEAD JSON API -> ActivityCache -> Workers Caching
+                                         ├─ POST /mcp -> ActivityDirect -> MCP tools -> loadGamePayload()
+                                         ├─ GET /ics/* -> ActivityDirect -> KV 快照 / loadGamePayload()
+                                         └─ 上游请求
+                                              ├─ 大部分游戏 -> 官方 / Wiki / 社区 API
+                                              └─ FGO / 闪耀！优俊少女 -> Vercel Next.js 代理 -> Bilibili API
 ```
 
-Vercel cron 代理是独立项目，不在当前 monorepo 内。它存在的原因是 Bilibili 上游对部分 Cloudflare 出口 IP 不友好，不是为了让 Worker 多经过一层无意义的转发。
+Vercel cron 代理是独立项目，不在当前 monorepo 内。它存在的原因是 Bilibili 上游会屏蔽部分 Cloudflare 出口 IP。
 
 ## 核心设计
 
 ### 后端：独立模块与统一输出
 
-每个游戏对应一个独立模块。项目没有用抽象的 TypeScript interface 强制所有模块实现同一套方法，但各模块最终都会返回统一结构，由路由层包装成标准响应：
+每个游戏对应一个独立模块。项目没有用 TypeScript interface 强制所有模块实现同一套方法。各模块最终返回统一结构，由路由层包装成标准响应：
 
-- **结构化 API 源**，如 PCR、原神、星穹铁道、绝区零、异环：直接调用官方或社区 API，完成字段映射和必要的筛选。
-- **HTML/Wiki 内容源**，如蔚蓝档案、尘白禁区、Gamekee 数据源：使用 `cheerio`、HTML 文本提取和正则表达式，从公告内容中提取活动时间、Banner 和详情链接。
-- **列表 + 详情源**，如明日方舟、FGO、闪耀！优俊少女：先获取公告列表，再请求候选活动详情，从正文中解析活动时间范围。
-- FGO、闪耀！优俊少女的列表和详情请求目前经过 Vercel cron 代理，而不是由 Worker 直接访问 Bilibili。
+- 结构化 API 源，如 PCR、原神、星穹铁道、绝区零、异环。模块直接调用官方或社区 API，完成字段映射和必要的筛选。
+- HTML/Wiki 内容源，如蔚蓝档案、尘白禁区、Gamekee 数据源。模块使用 `cheerio`、HTML 文本提取和正则表达式，从公告内容中提取活动时间、Banner 和详情链接。
+- 列表与详情源，如明日方舟、FGO、闪耀！优俊少女。模块先获取公告列表，再请求候选活动详情，从正文中解析活动时间范围。
+- FGO 和闪耀！优俊少女的列表与详情请求经过 Vercel cron 代理。Worker 不直接访问 Bilibili。
 
-数据最终统一收敛为 `CalendarActivity` 类型：
+数据最终统一为 `CalendarActivity` 类型：
 
 ```typescript
 interface CalendarActivity {
@@ -90,18 +77,18 @@ interface CalendarActivity {
 
 ### 前端：自定义日历组件
 
-日历组件自行实现，未使用第三方日历库，核心包括：
+日历组件由项目自行实现，没有使用第三方日历库。核心逻辑包括：
 
 - `levelAssignment` 按活动开始时间排序。它优先复用已经结束的层级，没有可用层级时才新增一行，减少行数膨胀。
 - `calculateEventPosition` 计算活动在当前周网格中的 `left` 和 `width`，用于渲染时间条。
 - 页面左侧显示活动概览列表，右侧显示月历和周网格。两侧都支持折叠或展开。
-- 概览列表把已结束活动移到后面，并增加删除线和“已结束”标记。
+- 概览列表把已结束活动移到后面，并增加删除线和 `已结束` 标记。
 - Banner 使用 Ant Design `Image` 组件展示，支持点击预览。
 
 ### 性能优化
 
-- Worker 把请求拆成未缓存 gateway 和内层 entrypoint。可缓存 `GET`、`HEAD` 请求进入 `ActivityCache`，由 Workers Caching 在 Worker 外查缓存；命中时业务路由不执行。TTL 见 `common/cache-policy.ts`，轻接口 300 秒，重接口 900 秒。
-- 缓存响应使用 `stale-while-revalidate=300`，过期请求先返回旧副本并在后台刷新。上游失败时使用 `stale-if-error=86400` 返回上次成功副本。
+- Worker 把请求拆成未缓存 gateway 和内层 entrypoint。可缓存 `GET`、`HEAD` 请求进入 `ActivityCache`，由 Workers Caching 在 Worker 外查缓存。命中时业务路由不执行。TTL 见 `common/cache-policy.ts`，轻接口 300 秒，重接口 900 秒。
+- 缓存响应使用 `stale-while-revalidate=300`。过期请求先返回旧副本，并在后台刷新。上游失败时使用 `stale-if-error=86400` 返回上次成功副本。
 - `/starrail` 和 `/endfield` 的上游请求使用 10 秒超时。`/genshin` 正文校准请求使用 3 秒预算，失败时回退公告列表。
 - FGO 和闪耀！优俊少女的 cron 详情代理缓存期为 `24h`。
 - 游戏页面使用 `React.lazy` 和 `Suspense` 按路由懒加载，减少首屏 JS 体积。
@@ -129,16 +116,19 @@ interface CalendarActivity {
 | 异环 | `/nte` | `GET /nte` |
 | 闪耀！优俊少女 | `/umamusume` | `GET /umamusume` |
 
+公主连结保留原有 `/pcr` JSON API 和前端页面。MCP 服务覆盖其余 14 个游戏。
+
 ## 功能特性
 
-- [x] 支持 15 个游戏页面：公主连结、原神、星穹铁道、绝区零、FGO、明日方舟、鸣潮、战双帕弥什、蔚蓝档案（国服/日服）、NIKKE、尘白禁区、终末地、异环、闪耀！优俊少女。
+- [x] 支持 15 个游戏页面：公主连结、原神、星穹铁道、绝区零、FGO、明日方舟、鸣潮、战双帕弥什、蔚蓝档案（国服和日服）、NIKKE、尘白禁区、终末地、异环、闪耀！优俊少女。
+- [x] 提供只读远程 MCP 服务，支持 `list_games` 和 `get_events` 两个工具。
 - [x] 自动提取和预览活动 Banner。
 - [x] 生成活动详情链接。
 - [x] 已结束活动自动下沉，并显示删除线和状态。
 - [x] 周视图事件颜色区分和网格排布。
-- [x] 日历月份切换与周行展开/折叠。
+- [x] 日历月份切换与周行展开和折叠。
 - [x] 活动概览列表折叠。
-- [x] 响应式布局（MUI Drawer 侧边栏）。
+- [x] 响应式布局，使用 MUI Drawer 侧边栏。
 
 ## 数据格式
 
@@ -162,7 +152,7 @@ interface CalendarActivity {
 }
 ```
 
-抓取失败时，Worker 通常返回 `500`；上游详情请求超时时，FGO/优俊少女可能返回 `504`，不会伪装成正常的空数组。
+抓取失败时，Worker 通常返回 `500`。FGO 和闪耀！优俊少女的上游详情请求超时时返回 `504`，不会返回正常空数组。
 
 ## 缓存与超时
 
@@ -170,7 +160,7 @@ interface CalendarActivity {
 
 - 默认导出的 gateway 关闭缓存，每个请求都会执行，用于处理 `OPTIONS`、CORS 和路由分流。
 - 可缓存 `GET`、`HEAD` 请求通过 `ctx.exports.ActivityCache` 进入官方 Workers Caching。缓存键使用 pathname，忽略 query 和 host。
-- `/ics/*`、`POST` 和未知路由走关闭缓存的 `ActivityDirect`，不查询 Workers Caching。
+- `/ics/*`、`POST /mcp`、其他 `POST` 请求和未知路由走关闭缓存的 `ActivityDirect`，不查询 Workers Caching。
 - TTL 由 `common/cache-policy.ts` 决定：轻接口 300 秒，重接口 900 秒。
 - 可缓存响应使用 `Cloudflare-CDN-Cache-Control: public, max-age=<TTL>, stale-while-revalidate=300, stale-if-error=86400`。浏览器收到 `Cache-Control: public, max-age=0`。
 - 空 `data`、非 JSON、非 2xx 响应显式返回 `Cache-Control: no-store`，不会写入缓存。
@@ -180,10 +170,10 @@ interface CalendarActivity {
 
 ### 前端错误处理
 
-- FGO 和优俊少女的 Axios 请求超时为 `12s`。
-- react-query 对这两个页面设置 `retry: false`，失败后不再自动重复打满冷缓存。
-- 页面显示“活动数据获取超时，请稍后重试”和手动“重新加载”按钮。
-- 这是目前面对 Vercel 免费版执行时长限制的折中方案：失败快速返回，由用户决定是否重试。
+- FGO 和闪耀！优俊少女的 Axios 请求超时为 `12s`。
+- react-query 对这两个页面设置 `retry: false`。请求失败后不再自动重试，避免重复触发冷缓存抓取。
+- 页面显示 `活动数据获取超时，请稍后重试` 和手动 `重新加载` 按钮。
+- 这是目前面对 Vercel 免费版执行时长限制的折中方案。请求失败后快速返回，由用户决定是否重试。
 
 ## iCal 订阅
 
@@ -206,7 +196,9 @@ GET /ics/nte
 GET /ics/umamusume
 ```
 
-每个入口只返回对应游戏的日历，不维护总日历。响应类型为 `text/calendar; charset=utf-8`。`/ics/*` 走 `ActivityDirect` 旁路，不进入 Workers Caching，由 Worker 从 KV 读取快照并设置 ETag 和 `Cache-Control`。KV 快照带有 `generatedAt` metadata 时还会返回 Last-Modified。
+每个入口只返回对应游戏的日历，不维护总日历。响应类型为 `text/calendar; charset=utf-8`。`/ics/*` 走 `ActivityDirect` 旁路，不进入 Workers Caching。Worker 从 KV 读取快照，并设置 ETag 和 `Cache-Control`。KV 快照带有 `generatedAt` metadata 时，还会返回 Last-Modified。
+
+`pcr` 不在 iCal 列表中。原有 `/pcr` JSON API 和前端页面仍然保留。
 
 快照保存在 KV：
 
@@ -214,7 +206,7 @@ GET /ics/umamusume
 ics:v1:<game>
 ```
 
-GitHub Actions 的 [refresh-ical.yml](.github/workflows/refresh-ical.yml) 每 2 小时运行一次，生成脚本位于 `apps/cloudflare-backend/scripts/generate-ics.mjs`。需要在 GitHub 仓库中配置：
+GitHub Actions 的 [refresh-ical.yml](.github/workflows/refresh-ical.yml) 每 2 小时运行一次。生成脚本位于 `apps/cloudflare-backend/scripts/generate-ics.mjs`。需要在 GitHub 仓库中配置：
 
 | 名称 | 类型 | 用途 |
 | --- | --- | --- |
@@ -232,6 +224,33 @@ pnpm ics:refresh
 ```
 
 如果 KV 未命中，Worker 仍会现场生成并写回，作为 GitHub Actions 失败时的兜底。
+
+## MCP 服务
+
+Worker 提供只读远程 MCP 服务，入口为 `POST /mcp`，公网地址为 `https://gebc.lee-sikaha.cloudns.ch/mcp`。服务使用无状态 Streamable HTTP，不引入 Durable Objects、stdio 或独立服务。
+
+`POST /mcp` 通过 gateway 的 `ActivityDirect` 分支进入 router，不经过 Workers Caching。所有 MCP 响应都带 `Cache-Control: no-store`。工具复用 `/ics/*` 使用的 `loadGamePayload()`，不维护第二套抓取和解析逻辑。
+
+服务提供两个工具：
+
+| 工具 | 说明 |
+| --- | --- |
+| `list_games` | 返回 14 个游戏和时区 `Asia/Shanghai`。 |
+| `get_events` | 按游戏、时间区间、状态和正文开关返回活动。`game` 支持游戏 key 或中文名，`status` 支持 `ongoing`、`upcoming`、`ended`，`include_content` 默认关闭。 |
+
+`get_events` 的 `from` 和 `to` 使用区间重叠语义。`include_content` 只能返回上游 loader 保留的正文。当前 `nte` 可以返回正文，`genshin` 和 `ak` 的共享 loader 不保留正文。
+
+服务不提供 iCal 工具，也不暴露 `pcr`。原有 `/pcr` JSON API 不受影响。
+
+入口限流绑定为 `MCP_RATE_LIMITER`，每 60 秒允许 60 次请求。本地 `wrangler dev` 连续发送 80 次 `tools/list`，结果为 `200=60`、`429=20`、`500=0`。生产环境尚未触发 429，限流效果仍未验证。
+
+Codex 可以通过以下命令接入：
+
+```bash
+codex mcp add game-events-calendar --url https://gebc.lee-sikaha.cloudns.ch/mcp
+```
+
+详细说明和生产校验见 [docs/knowledge-base/01-Engineering/mcp-service.md](docs/knowledge-base/01-Engineering/mcp-service.md)。
 
 ## 安装与开发
 
@@ -294,6 +313,8 @@ game-schedule/
 │       ├── src/
 │       │   ├── __tests__/            # 后端 Vitest 测试
 │       │   ├── common/               # 缓存策略、CORS、请求、时间、稳定 ID 等公共逻辑
+│       │   ├── ical/                 # iCal 生成、KV 快照、ETag 和 304 响应
+│       │   ├── mcp/                  # 无状态 Streamable HTTP MCP、工具和入口限流
 │       │   ├── Arknights/            # 明日方舟
 │       │   ├── ba/                   # 蔚蓝档案
 │       │   ├── endfield/             # 明日方舟：终末地
@@ -305,13 +326,15 @@ game-schedule/
 │       │   ├── umamusume/            # 闪耀！优俊少女（通过 cron 代理）
 │       │   ├── zzz/                  # 绝区零
 │       │   ├── index.ts              # gateway、ActivityCache、ActivityDirect 入口
-│       │   └── router.ts             # 游戏路由和响应缓存头策略
-│       ├── scripts/wrangler.mjs
+│       │   └── router.ts             # 游戏路由、iCal 路由和 MCP 路由
+│       ├── scripts/
+│       │   ├── generate-ics.mjs      # iCal 刷新脚本
+│       │   └── wrangler.mjs          # Wrangler 命令封装
 │       ├── vitest.config.ts
 │       └── wrangler.toml
 │
 ├── docs/
-│   ├── knowledge-base/               # 数据源和解析经验
+│   ├── knowledge-base/               # 架构、运行手册、数据源和解析经验
 │   └── research/                     # 技术方案与可行性研究
 ├── .github/workflows/
 │   ├── publish.yml                   # 前端部署到 Cloudflare Pages
@@ -332,16 +355,18 @@ Functions:  50%
 Lines:      60%
 ```
 
-2026-12-16 本地后端测试结果：
+2026-12-19 本地后端测试结果：
 
 ```text
-Test Files: 18 passed
-Tests:      223 passed
-Statements: 89.44%
-Branches:   77.31%
-Functions:  91.15%
-Lines:      90.47%
+Test Files: 19 passed
+Tests:      248 passed
+Statements: 93.04%
+Branches:   83.04%
+Functions:  96.49%
+Lines:      94.48%
 ```
+
+MCP 单测 19/19 通过。`src/mcp` 覆盖率为 statements 96.66%、branches 92.71%、functions 100%、lines 98.87%。
 
 运行后端测试和覆盖率：
 
@@ -358,15 +383,16 @@ pnpm turbo run test --filter="@game-calendar/cloudflare-backend"
 
 当前前端工作区的 `test` 脚本仍是占位命令，实际的自动化测试主要集中在 Worker 后端。
 
-GitHub Actions 的测试任务在 Node 20 和 Node 22 上运行，并上传覆盖率报告；前端发布任务使用 Node 22，将 `apps/web-frontend/dist` 部署到 Cloudflare Pages。
+GitHub Actions 的测试任务在 Node 20 和 Node 22 上运行，并上传覆盖率报告。前端发布任务使用 Node 22，将 `apps/web-frontend/dist` 部署到 Cloudflare Pages。
 
 ## 开发记录
 
+- 2026/12 增加无状态远程 MCP 服务，提供只读 `list_games` 和 `get_events` 工具。生产环境已完成真实客户端和 Codex 接入验证，生产限流仍待验证。
 - 2026/12 将 JSON API 切换到官方 Workers Caching，增加 `stale-while-revalidate=300`，并为 `/starrail`、`/endfield` 增加 10 秒上游超时。
-- 2026/12 删除 Redis 缓存实现，iCal 继续使用 KV 快照加 ETag。
+- 2026/12 删除 Redis 缓存实现，iCal 继续使用 KV 快照和 ETag。
 - 2026/11 完成 FGO、闪耀！优俊少女的 Vercel cron 代理链路，详情缓存延长到 24 小时。
 - 2026/11 增加详情请求主动超时、504 响应和前端手动重试，避免 react-query 自动重试拖长等待。
-- 2026/11 增加 FGO/优俊少女标题候选筛选及 cron 聚合接口实验，生产 Worker 尚未切换到 `/events`。
+- 2026/11 增加 FGO 和闪耀！优俊少女的标题候选筛选及 cron 聚合接口实验。生产 Worker 尚未切换到 `/events`。
 - 2026/9/11 新增绝区零。
 - 2026/9/10 接入异环 API。
 - 2026/6/5 接入 Vitest 测试和 GitHub Actions 后端测试流水线。

@@ -92,7 +92,7 @@ pnpm build
 
 - `pnpm type-check` 通过，退出码为 0。
 - MCP 单测 19/19 通过。
-- 后端全量测试覆盖 19 个测试文件、248 个用例，全部通过。全量覆盖率为 statements 93.17%、branches 83.19%、functions 96.49%、lines 94.54%。`src/mcp` 覆盖率为 statements 97.48%、branches 93.5%、functions 100%、lines 99.4%。
+- 后端全量测试覆盖 19 个测试文件、248 个用例，全部通过。全量覆盖率为 statements 93.04%、branches 83.04%、functions 96.49%、lines 94.48%。`src/mcp` 覆盖率为 statements 96.66%、branches 92.71%、functions 100%、lines 98.87%。
 - `pnpm build` 执行 `wrangler deploy --dry-run` 并通过。Total Upload 为 2081.27 KiB，gzip 后为 415.28 KiB。绑定列表包含 `env.MCP_RATE_LIMITER (60 requests/60s)`。
 - `wrangler dev` 本地探测中，`initialize`、`tools/list` 和 `list_games` 都返回 200，且带 `Cache-Control: no-store`。`get_events` 实测 `starrail` 返回 16 条，`genshin` 返回 13 条，`ak` 返回 6 条，`nte` 返回 3 条。`GET /mcp` 返回 405 和 `Allow: POST`。未知游戏 `pcr` 与非法日期 `2025-02-30` 返回 tool `isError: true`。原有 `GET /genshin` 仍返回 200。
 - 本地 dev 限流压测使用同一 IP 连续发送 80 次 `tools/list`，结果为 `200=60, 429=20, 500=0`。dev 日志没有 request-stream 报错。
