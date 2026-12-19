@@ -14,6 +14,7 @@ import { getNteEventData } from './nte/util';
 import { getZzzEventData } from './zzz/util';
 import { getUmamusumeEventData } from './umamusume/util';
 import { getIcsResponse, IcsEnv, isIcsGameKey } from './ical';
+import { handleMcpRequest } from './mcp/handler';
 
 export type CFArgs = [Env, ExecutionContext];
 
@@ -275,6 +276,9 @@ router
 			throw new StatusError(500, error.message);
 		}
 	})
+
+	// Remote MCP endpoint (stateless Streamable HTTP; rate limited in handler)
+	.all('/mcp', (request, env) => handleMcpRequest(request, env))
 
 	// *any* HTTP method works, even ones you make up
 	.puppy('/secret', () => 'Because why not?')

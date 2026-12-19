@@ -26,7 +26,7 @@
 - JSON API 使用官方 Workers Caching，入口是未缓存 gateway，只有 `ActivityCache` 开启缓存；`/ics/*`、POST 和未知路由走 `ActivityDirect`，不进入 Workers Caching。
 - JSON API 的缓存命中由 Workers Caching 直接返回，未命中才执行 `ActivityCache` 并抓取上游；iCal 读取路径是 `ActivityDirect -> KV`，KV 未命中时才允许走现场生成兜底。
 - 空 `data`、非 JSON 和非 2xx 响应必须显式 `no-store`；缓存响应使用 `stale-while-revalidate=300` 和 `stale-if-error=86400`。
-- `/starrail` 和 `/endfield` 的上游请求超时为 10 秒，修改慢路由时不能删除超时保护。
+- `/starrail` 和 `/endfield` 的上游请求超时为 10 秒，`/cbjq` 的列表和详情超时分别为 10 秒和 6 秒。修改慢路由时不能删除超时保护和 `/cbjq` 的 `runBatch` 并发 4。
 - 活动 UID 必须稳定，不能使用随机数或当前时间戳。
 - iCal 必须保持 CRLF、75 octets 折行、TEXT 转义和 UTC 输出。
 - 修改生成器后运行 iCal 测试；修改 Worker 后运行 dry-run。

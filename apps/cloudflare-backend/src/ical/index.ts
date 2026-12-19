@@ -11,7 +11,7 @@ import { getNteEventData } from '@/nte/util';
 import { getSnowBreakEventData } from '@/snowbreak/util';
 import { getUmamusumeEventData } from '@/umamusume/util';
 import { getZzzEventData } from '@/zzz/util';
-import { getGenshinCalendarPayload } from '@/genshin/announcement';
+import { getGenshinCalendarPayload, type GenshinPayloadOptions } from '@/genshin/announcement';
 import {
 	buildGameCalendar,
 	ICS_CLIENT_MAX_AGE_SECONDS,
@@ -53,10 +53,23 @@ const fetchJson = async (url: string, init?: RequestInit): Promise<any> => {
 	return response.json();
 };
 
-const loadGamePayload = async (gameKey: IcsGameKey, env: IcsEnv): Promise<unknown> => {
+export interface LoadGamePayloadOptions {
+	/** 只影响 genshin 的公告正文校准层；缺省沿用 iCal 的 8s + 1 次重试。 */
+	genshin?: GenshinPayloadOptions;
+}
+
+/**
+ * 按游戏 key 抓取并整理成项目统一的日历行形状（{ data: [...] } / { list: [...] } / 数组）。
+ * iCal 生成和 MCP 工具共用这一份实现，避免两处各自维护上游差异。
+ */
+export const loadGamePayload = async (
+	gameKey: IcsGameKey,
+	env: IcsEnv,
+	options: LoadGamePayloadOptions = {},
+): Promise<unknown> => {
 	switch (gameKey) {
 		case 'genshin':
-			return getGenshinCalendarPayload(env.VITE_GENSHIN_API);
+			return getGenshinCalendarPayload(env.VITE_GENSHIN_API, options.genshin);
 		case 'starrail': {
 			const data = await fetchJson(env.VITE_STARRAIL_API);
 			return data.data?.list.find((item: { type_id: number }) => item.type_id === 4);

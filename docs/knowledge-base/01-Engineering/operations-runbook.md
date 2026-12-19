@@ -64,6 +64,8 @@ pnpm ics:refresh
 
 `/starrail` 和 `/endfield` 的上游请求超时是 10 秒。`/starrail` 超时返回 500 和 `no-store`；`/endfield` 超时进入 catch 返回空数组，空 `data` 同样返回 `no-store`。这两个结果都不会写入缓存。旧的 `cache-key.gebc.*` 请求应保持为 0。
 
+`/cbjq` 的列表请求超时为 10 秒，单条详情请求超时为 6 秒。详情通过 `runBatch` 并发 4 拉取，单条详情失败会跳过，其余活动继续返回；全部详情失败时返回 500。
+
 ## 常见故障
 
 ### KV 401

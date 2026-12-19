@@ -20,6 +20,7 @@ tags:
 - [[00-Home/project-map|项目地图：系统与学习路径]]
 - [[01-Engineering/system-overview|系统架构与数据链路]]
 - [[01-Engineering/caching-strategy|缓存策略]]
+- [[01-Engineering/mcp-service|远程 MCP 服务]]
 - [[01-Engineering/operations-runbook|运行与排障手册]]
 - [[01-Engineering/vitest-integration-summary|Vitest 接入总结]]
 - [[02-Research/ical-feasibility|iCal 订阅可行性分析]]

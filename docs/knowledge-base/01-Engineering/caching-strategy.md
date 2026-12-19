@@ -64,8 +64,9 @@ Workers Caching 会对没有 `Cache-Control` 的 200 响应应用 2 小时启发
 
 | 路由 | 边缘 TTL | 依据 |
 | --- | ---: | --- |
-| `zzz`、`endfield`、`genshin`、`starrail`、`ba`、`ba-jp`、`nikke`、`cbjq`、`nte`、`pcr` | 300 秒 | 单次上游，冷路径通常小于 2 秒 |
+| `zzz`、`genshin`、`starrail`、`ba`、`ba-jp`、`nikke`、`cbjq`、`nte`、`pcr` | 300 秒 | 单次上游，冷路径通常小于 2 秒 |
 | `fgo`、`umamusume`、`ak`、`mc`、`pns` | 900 秒 | 列表加详情或多次上游请求，原 L2 陈旧上界为 900 秒 |
+| `endfield` | 900 秒 | 上游偶发挂起、主客户端每小时轮询一次；对齐轮询间隔以减少回源暴露（2026-12-18 生产数据 13/65 次命中 10 秒超时） |
 | `ics/*` | 0 | iCal 模块使用 KV 快照和 ETag，不进入 Workers Caching |
 
 `getCacheTtl()` 只匹配 TTL 表中的完整路径，不做前缀匹配。新增或调整路由时，只改 `cache-policy.ts` 和对应测试。
@@ -75,12 +76,13 @@ Workers Caching 会对没有 `Cache-Control` 的 200 响应应用 2 小时启发
 | 路由          | 代码                                                         | 行为                                                                                                 |
 | ----------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `/starrail` | `src/router.ts` 中的 `STARRAIL_UPSTREAM_TIMEOUT_MS = 10_000` | 上游超过 10 秒会中止请求。超时进入路由 catch，返回 500 和 `no-store`。过期缓存存在时由 Workers Caching 的 `stale-if-error` 返回旧数据。 |
-| `/endfield` | `src/endfield/index.ts` 中的 `UPSTREAM_TIMEOUT_MS = 10_000`  | 上游超过 10 秒会中止请求。超时进入原有 catch，返回空数组，随后被缓存策略标记为 `no-store`。                                           |
+| `/endfield` | `src/endfield/index.ts` 中的 `UPSTREAM_TIMEOUT_MS = 4_000`，最多重试 1 次 | 2026-12-18 生产数据显示 `api.fz.wiki` 间歇挂起，原 10 秒超时被 catch 吞成空数组，无法触发 `stale-if-error`。现在超时/网络错误会抛出 500，交给缓存层兜底；正常响应通常小于 1 秒 |
+| `/umamusume` | `src/umamusume/util.ts` 中的 `LIST_TIMEOUT_MS = 8_000` | 详情已有 6 秒超时与重试；2026-12-18 生产数据显示列表请求是唯一无上限的调用 |
 | `/genshin`  | `src/router.ts` 和 `src/genshin/announcement.ts`            | 正文请求预算为 3000 毫秒，不重试。正文失败时回退公告列表。                                                                   |
 | FGO、优俊少女    | `src/fgo/util.ts`、`src/umamusume/util.ts`                  | 详情请求使用 `runBatch`，并发上限为 4，单条请求有超时，单条失败不影响其余活动。                                                     |
 |             |                                                            |                                                                                                    |
 
-`/cbjq` 目前使用列表请求加 `Promise.all` 拉取全部详情，详情请求没有统一超时和并发上限。这是后续需要补齐的慢路由保护点。
+`/cbjq` 的列表请求超时为 10 秒，单条详情请求超时为 6 秒。详情通过 `runBatch` 并发 4 拉取，单条详情失败会跳过，全部详情失败时仍抛出错误。
 
 ## 缓存键和版本
 
@@ -106,6 +108,7 @@ Workers Caching 的缓存键包含入口、path、query、`ctx.props` 和 Worker
 旧实现使用 `caches.default` 手动 `match` 和 `put`，并生成 `/__cache/*` 与 `/__stale/*` key。内部 `cache-key.*` host 在 2026-12-15 上午的 8 小时窗口里仍有 88 次 504，共 320 次请求。2026-12-15 切换到官方 Workers Caching 后，这个 host 的请求归零。
 
 2026-12-16 增加 `stale-while-revalidate=300`，并给 `/starrail`、`/endfield` 加上游 10 秒超时。Redis 已在 2026-12 删除，原因见 [[01-Engineering/redis-removal-decision|去掉 Redis 的决策记录]]。
+2026-12-18 把 `/endfield` 上游超时从 10 秒缩短为 4 秒并加一次重试；失败语义从“吞错返回空数组”改为“抛出 500”，让 `stale-if-error` 用旧副本兜底。同时 `/endfield` TTL 从 300 秒调整到 900 秒，`/umamusume` 列表请求补上 8 秒超时。
 
 ## 相关
 

@@ -24,7 +24,7 @@ const CRLF = '\r\n';
 const PRODID = '-//game-events-calendar//iCal//CN';
 const UID_DOMAIN = 'game-events-calendar';
 
-const GAME_LABELS = {
+export const GAME_LABELS = {
 	genshin: '原神',
 	starrail: '星穹铁道',
 	zzz: '绝区零',
@@ -62,8 +62,8 @@ const stableId = (gameKey, upstreamId, title) => {
  * 各游戏接口的返回形状并不完全一致：有的是数组，有的是 { data }，
  * 有的是 { list }。这里只在生成 iCal 时做一次收敛，不改变现有 JSON API。
  */
-export const normalizeIcsActivities = (gameKey, payload) => {
-	const rows = Array.isArray(payload)
+export const extractActivityRows = (payload) =>
+	Array.isArray(payload)
 		? payload
 		: Array.isArray(payload?.data)
 			? payload.data
@@ -72,6 +72,9 @@ export const normalizeIcsActivities = (gameKey, payload) => {
 				: Array.isArray(payload?.data?.list)
 					? payload.data.list
 					: [];
+
+export const normalizeIcsActivities = (gameKey, payload) => {
+	const rows = extractActivityRows(payload);
 
 	return rows
 		.map((row) => {

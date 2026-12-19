@@ -76,6 +76,15 @@ VITE_UMAMUSUME_API = "https://cron.sikaha.dpdns.org/api/umamusume"
 [[kv_namespaces]]
 binding = "ICS_KV"
 id = "ba0ed2c5af374b6c8d7cc148ab5cb3a4"
+# Remote MCP (/mcp) entry rate limit: 60 requests per 60 seconds per client IP.
+# The key is mcp:<CF-Connecting-IP>; requests over the limit get HTTP 429.
+[[ratelimits]]
+name = "MCP_RATE_LIMITER"
+namespace_id = "2001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
 
 # Variable bindings. These are arbitrary, plaintext strings (similar to environment variables)
 # Note: Use secrets to store sensitive data.
