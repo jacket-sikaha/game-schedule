@@ -5,6 +5,13 @@ on:
     # GitHub Actions uses UTC. The cadence is every 2 hours.
     # 避开整点，UTC 每 2 小时运行一次
     - cron: '17 */2 * * *'
+  push:
+    # 生成脚本或 workflow 自身变更时立即刷新，不等下一个 cron；
+    # TTL 与写入逻辑改动要立刻落到 KV，否则安全边际是纸面的。
+    paths:
+      - .github/workflows/refresh-ical.yml
+      - apps/cloudflare-backend/scripts/generate-ics.mjs
+      - apps/cloudflare-backend/src/ical/**
   workflow_dispatch:
 
 concurrency:

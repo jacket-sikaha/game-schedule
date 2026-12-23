@@ -49,6 +49,12 @@ pnpm ics:refresh
 
 不要把这些凭据写入仓库或日志。
 
+### KV TTL 与调度
+
+KV 快照 TTL 为 24 小时（`ICS_KV_TTL_SECONDS`）。新鲜度由 Actions 每 2 小时重写保证；TTL 只是「Actions 连续失败多久数据仍在」的安全网，按实测 Actions 最差每天成功一次的标准留满 24 小时。
+
+`refresh-ical.yml` 除 cron 外还有 push 触发：`generate-ics.mjs`、`src/ical/**` 或 workflow 自身变更时立即刷新 KV，不等下一个 cron 周期。历史教训：2026-12-22 GitHub Actions cron 延迟 6h19m 击穿旧的 6h TTL，`/ics/zzz` 现场生成又撞上游抖动，对 iOS 客户端返回过一次 502。
+
 ## Workers Caching 检查
 
 查看响应头里的 `Cf-Cache-Status` 和 `Age`：

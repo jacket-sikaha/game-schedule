@@ -17,7 +17,13 @@ export const ICS_GAME_KEYS = [
 
 export const ICS_NAMESPACE = 'ics:v1';
 export const ICS_CLIENT_MAX_AGE_SECONDS = 1_800;
-export const ICS_KV_TTL_SECONDS = 21_600;
+/**
+ * KV 快照 TTL。新鲜度由 Actions 每 2 小时重写保证，TTL 只是「Actions 连续失败多久
+ * 数据还在」的安全网。2026-12-22 的生产事故：GitHub Actions cron 延迟 6h19m，
+ * 击穿 6h TTL 后 /ics/zzz 现场生成也撞上游抖动，返回 502。按实测「Actions 最差
+ * 每天成功一次」的标准，留满 24 小时冗余。
+ */
+export const ICS_KV_TTL_SECONDS = 86_400;
 export const ICS_REFRESH_HOURS = 3;
 
 const CRLF = '\r\n';
