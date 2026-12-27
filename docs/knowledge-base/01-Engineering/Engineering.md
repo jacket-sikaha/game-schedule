@@ -13,6 +13,8 @@ tags:
 
 - [[01-Engineering/system-overview|系统架构与数据链路]]
 - [[01-Engineering/caching-strategy|缓存策略（Workers Caching）]]
+- [[02-Research/gamekee-image-proxy|Gamekee 图片代理可行性]]
+- [[02-Research/mihoyo-image-proxy|miHoYo 图片代理与回退]]
 - [[01-Engineering/mcp-service|远程 MCP 服务]]
 - [[01-Engineering/redis-removal-decision|去掉 Redis 的决策记录]]
 - [[01-Engineering/operations-runbook|运行与排障手册]]

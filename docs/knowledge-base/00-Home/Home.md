@@ -26,6 +26,8 @@ tags:
 - [[02-Research/ical-feasibility|iCal 订阅可行性分析]]
 - [[02-Research/nte-announcement-sources|异环公告数据源调研]]
 - [[02-Research/genshin-starrail-official-sources|原神 / 星穹铁道官方活动数据源调研]]
+- [[02-Research/gamekee-image-proxy|Gamekee 图片代理可行性]]
+- [[02-Research/mihoyo-image-proxy|miHoYo 图片代理与回退]]
 
 ## 仓库入口
 

@@ -4,7 +4,7 @@ tags:
   - engineering
   - caching
   - performance
-updated: 2026-12-16
+updated: 2026-12-27
 ---
 
 # 缓存策略
@@ -16,7 +16,7 @@ JSON API 使用 Cloudflare 官方 Workers Caching。TTL 表放在 `apps/cloudfla
 1. 请求先进入默认导出的 gateway。[wrangler.toml](../../../apps/cloudflare-backend/wrangler.toml) 关闭了 gateway 的缓存，因此每个请求都会执行 gateway。
 2. gateway 处理 `OPTIONS` 预检，并按当前请求的 `Origin` 计算 CORS 响应头。
 3. gateway 调用 `shouldUseWorkerCache()` 判断是否走缓存。只有 `GET` 或 `HEAD`，且路径在 TTL 表中大于 0 时，才调用 `ctx.exports.ActivityCache`。
-4. gateway 给 `ActivityCache` 传入 `cf.cacheKey = pathname`。Workers Caching 用它替换缓存键中的 path 和 query，所以 `?cb=` 等参数不会生成新缓存条目。host 不进入 Workers Caching 的缓存键。
+4. gateway 给 `ActivityCache` 传入 `cf.cacheKey = workerCacheKey(request)`。JSON API 的缓存键是 pathname，所以 `?cb=` 等参数不会生成新缓存条目；`/gamekee-img` 和 `/mihoyo-img` 只保留规范化后的目标 `url`，忽略无关 query 参数和 fragment。host 不进入 Workers Caching 的缓存键。
 5. 可缓存请求在进入 `ActivityCache` 前先经过 Workers Caching。命中时平台直接返回缓存响应，`ActivityCache` 和 router 都不执行。未命中时 `ActivityCache` 调用 router，router 执行对应游戏路由，并在 `finally` 阶段调用 `applyWorkerCachePolicy()` 写响应头。
 6. `/ics/*`、`POST` 请求、未知路由和不在 TTL 表中的路径由 gateway 调用 `ActivityDirect`。`ActivityDirect` 在 Wrangler 配置中关闭缓存，因此跳过 Workers Caching 的层查找。
 7. 响应返回 gateway 后，gateway 再补 CORS 和 `X-Edge-Ingress`。CORS 不写进缓存内层，避免某个 Origin 的响应头随共享缓存返回给其他 Origin。
@@ -38,6 +38,7 @@ JSON API 使用 Cloudflare 官方 Workers Caching。TTL 表放在 `apps/cloudfla
 | 响应类型 | `Cache-Control` | `Cloudflare-CDN-Cache-Control` |
 | --- | --- | --- |
 | TTL 表内的 2xx JSON，且 `data` 不是空数组 | `public, max-age=0` | `public, max-age=<300\|900>, stale-while-revalidate=300, stale-if-error=86400` |
+| 图片代理成功响应 | `public, max-age=86400, stale-while-revalidate=300, stale-if-error=86400` | `public, max-age=86400, stale-while-revalidate=300, stale-if-error=86400` |
 | 空 `data` 数组 | `no-store` | 删除 |
 | 非 2xx、非 JSON、JSON 解析失败 | `no-store` | 删除 |
 | TTL 表外路径，包括 `/ics/*` | 不修改，由路由自己设置 | 不修改 |
@@ -68,8 +69,12 @@ Workers Caching 会对没有 `Cache-Control` 的 200 响应应用 2 小时启发
 | `fgo`、`umamusume`、`ak`、`mc`、`pns` | 900 秒 | 列表加详情或多次上游请求，原 L2 陈旧上界为 900 秒 |
 | `endfield` | 900 秒 | 上游偶发挂起、主客户端每小时轮询一次；对齐轮询间隔以减少回源暴露（2026-12-18 生产数据 13/65 次命中 10 秒超时） |
 | `ics/*` | 0 | iCal 模块使用 KV 快照和 ETag，不进入 Workers Caching |
+| `gamekee-img` | 86400 秒 | Gamekee 图片按资源 URL 缓存；浏览器端同样允许缓存 86400 秒 |
+| `mihoyo-img` | 86400 秒 | miHoYo 图片按资源 URL 缓存；优先 `wsrv.nl`，失败时回退源站直连 |
 
 `getCacheTtl()` 只匹配 TTL 表中的完整路径，不做前缀匹配。新增或调整路由时，只改 `cache-policy.ts` 和对应测试。
+
+`/gamekee-img` 和 `/mihoyo-img` 只保留规范化后的目标 `url` 作为图片缓存键。它们只接受 HTTPS、精确白名单 hostname、默认端口，不允许 URL 凭据或上游重定向，并要求上游返回 200、非空 body 与受支持的位图类型（`image/avif`、`image/gif`、`image/jpeg`、`image/png`、`image/webp`、`image/apng`）；SVG 和其他类型会被拒绝，成功响应带 `X-Content-Type-Options: nosniff`。失败响应返回 400/403/502（网络错误或超时为 5xx）并显式 `no-store`。`/mihoyo-img` 优先请求固定的 `wsrv.nl`，超时、网络错误或非 200 时回退到源站直连；两条路径都经过相同图片校验。两者都不使用 JSON 缓存策略，而是由 `applyImageCachePolicy()` 写入图片响应头。
 
 ## 慢路由保护
 
@@ -86,7 +91,7 @@ Workers Caching 会对没有 `Cache-Control` 的 200 响应应用 2 小时启发
 
 ## 缓存键和版本
 
-Workers Caching 的缓存键包含入口、path、query、`ctx.props` 和 Worker 版本。host 不进入缓存键。`workerCacheKey()` 只返回 pathname，因此不同 host 和带 `?cb=` 的请求会共享同一个缓存条目。
+Workers Caching 的默认缓存键包含入口、path、query、`ctx.props` 和 Worker 版本；host 不进入缓存键。当前 gateway 会通过 `cf.cacheKey = workerCacheKey(request)` 显式替换默认键中的 path/query：普通 JSON API 只保留 pathname，因此不同 host 和带 `?cb=` 的请求会共享同一个缓存条目；图片代理则只保留规范化后的目标 `url` query，忽略无关参数和 fragment，避免不同图片互相覆盖。
 
 `cross_version_cache = false` 表示每次部署的缓存互相隔离。新版本冷启动，旧版本缓存不会继续返回。关闭缓存不会自动清理已有条目；需要主动清理时使用 `ctx.cache.purge()`。
 
@@ -94,7 +99,7 @@ Workers Caching 的缓存键包含入口、path、query、`ctx.props` 和 Worker
 
 ## 验证
 
-本地 Vitest 验证缓存路径判断、响应头、空数据回退和超时处理。`wrangler dev` 也能验证 gateway 到 `ctx.exports` 的调用和响应头。两者都不模拟 Workers Caching 的命中、后台刷新和分层缓存行为，因此上线后需要看真实响应的 `Cf-Cache-Status` 和 `Age`。
+本地 Vitest 验证缓存路径判断、响应头、空数据回退、超时处理，以及图片代理的空 body、5xx 响应流取消和回退失败分支。`wrangler dev` 也能验证 gateway 到 `ctx.exports` 的调用和响应头。两者都不模拟 Workers Caching 的命中、后台刷新和分层缓存行为，因此上线后需要看真实响应的 `Cf-Cache-Status` 和 `Age`。
 
 2026-12-16 的生产校验结果：
 
@@ -109,9 +114,11 @@ Workers Caching 的缓存键包含入口、path、query、`ctx.props` 和 Worker
 
 2026-12-16 增加 `stale-while-revalidate=300`，并给 `/starrail`、`/endfield` 加上游 10 秒超时。Redis 已在 2026-12 删除，原因见 [[01-Engineering/redis-removal-decision|去掉 Redis 的决策记录]]。
 2026-12-18 把 `/endfield` 上游超时从 10 秒缩短为 4 秒并加一次重试；失败语义从“吞错返回空数组”改为“抛出 500”，让 `stale-if-error` 用旧副本兜底。同时 `/endfield` TTL 从 300 秒调整到 900 秒，`/umamusume` 列表请求补上 8 秒超时。
+2026-12-27 新增 `/gamekee-img` 与 `/mihoyo-img` 图片代理：使用精确域名白名单、禁止上游重定向、限制安全位图类型，图片缓存一天并带 `stale-if-error`；图片 `HEAD` 绕过缓存入口，错误响应显式 `no-store`。
 
 ## 相关
 
 - [[01-Engineering/redis-removal-decision|去掉 Redis 的决策记录]]
 - [[01-Engineering/system-overview|系统架构与数据链路]]
 - [[01-Engineering/operations-runbook|运行与排障手册]]
+- [[02-Research/mihoyo-image-proxy|miHoYo 图片代理与回退]]

@@ -21,6 +21,45 @@ describe('workerCacheKey', () => {
     expect(withQuery).toBe('/zzz')
     expect(plain).toBe(withQuery)
   })
+
+  it('图片代理保留 query，让不同图片拥有独立缓存键', () => {
+    const first = workerCacheKey(
+      new Request('https://x.test/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fa.jpg'),
+    )
+    const second = workerCacheKey(
+      new Request('https://x.test/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fb.jpg'),
+    )
+    expect(first).toBe('/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fa.jpg')
+    expect(second).not.toBe(first)
+
+    const mihoyo = workerCacheKey(
+      new Request('https://x.test/mihoyo-img?url=https%3A%2F%2Fsdk-webstatic.mihoyo.com%2Fa.jpg'),
+    )
+    expect(mihoyo).toBe('/mihoyo-img?url=https%3A%2F%2Fsdk-webstatic.mihoyo.com%2Fa.jpg')
+  })
+
+  it('图片缓存键只保留规范化后的目标 url，忽略无关 query 参数', () => {
+    const first = workerCacheKey(
+      new Request(
+        'https://x.test/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fa.jpg&cachebust=1',
+      ),
+    )
+    const second = workerCacheKey(
+      new Request(
+        'https://x.test/gamekee-img?cachebust=2&url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fa.jpg#fragment',
+      ),
+    )
+    const other = workerCacheKey(
+      new Request(
+        'https://x.test/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fb.jpg',
+      ),
+    )
+    expect(first).toBe(
+      '/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fa.jpg',
+    )
+    expect(second).toBe(first)
+    expect(other).not.toBe(first)
+  })
 })
 
 describe('shouldUseWorkerCache', () => {
@@ -28,6 +67,28 @@ describe('shouldUseWorkerCache', () => {
     expect(shouldUseWorkerCache(new Request('https://x.test/zzz'))).toBe(true)
     expect(shouldUseWorkerCache(new Request('https://x.test/zzz?cb=1'))).toBe(true)
     expect(shouldUseWorkerCache(new Request('https://x.test/zzz', { method: 'HEAD' }))).toBe(true)
+  })
+
+  it('图片代理按 pathname 判定 TTL，但不丢弃实际缓存 key 的 query', () => {
+    const request = new Request('https://x.test/gamekee-img?url=https%3A%2F%2Fexample.com%2Fa.jpg')
+    expect(shouldUseWorkerCache(request)).toBe(true)
+    expect(workerCacheKey(request)).toBe('/gamekee-img?url=https%3A%2F%2Fexample.com%2Fa.jpg')
+
+    const mihoyoRequest = new Request(
+      'https://x.test/mihoyo-img?url=https%3A%2F%2Fsdk-webstatic.mihoyo.com%2Fa.jpg',
+    )
+    expect(shouldUseWorkerCache(mihoyoRequest)).toBe(true)
+  })
+
+  it('图片代理的 HEAD 不进入缓存入口，避免冷 404 被缓存', () => {
+    expect(
+      shouldUseWorkerCache(
+        new Request(
+          'https://x.test/mihoyo-img?url=https%3A%2F%2Fsdk-webstatic.mihoyo.com%2Fa.jpg',
+          { method: 'HEAD' },
+        ),
+      ),
+    ).toBe(false)
   })
 
   it('非 GET/HEAD、非策略路径和 iCal 一律绕过缓存', () => {
@@ -105,6 +166,42 @@ describe('applyWorkerCachePolicy', () => {
       new Request('https://x.test/zzz', { method: 'POST' }),
     )
 
+    expect(result.headers.get('Cache-Control')).toBe('no-store')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBeNull()
+  })
+
+  it('图片代理响应保留路由设置的图片缓存头', async () => {
+    const response = new Response('image-bytes', {
+      headers: { 'content-type': 'image/png' },
+    })
+    response.headers.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=300')
+    response.headers.set(EDGE_CACHE_CONTROL_HEADER, 'public, max-age=86400, stale-while-revalidate=300')
+
+    const result = await applyWorkerCachePolicy(
+      response,
+      new Request('https://x.test/gamekee-img?url=https%3A%2F%2Fcdnimg-v2.gamekee.com%2Fa.jpg'),
+    )
+
+    expect(result).toBe(response)
+    expect(result.headers.get('Cache-Control')).toBe('public, max-age=86400, stale-while-revalidate=300')
+    expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBe(
+      'public, max-age=86400, stale-while-revalidate=300',
+    )
+    expect(await result.text()).toBe('image-bytes')
+  })
+
+  it('图片代理错误响应显式 no-store', async () => {
+    const response = new Response('upstream failed', {
+      status: 502,
+      headers: { 'content-type': 'text/plain' },
+    })
+
+    const result = await applyWorkerCachePolicy(
+      response,
+      new Request('https://x.test/mihoyo-img?url=https%3A%2F%2Fsdk-webstatic.mihoyo.com%2Fa.jpg'),
+    )
+
+    expect(result.status).toBe(502)
     expect(result.headers.get('Cache-Control')).toBe('no-store')
     expect(result.headers.get(EDGE_CACHE_CONTROL_HEADER)).toBeNull()
   })

@@ -1,10 +1,15 @@
-name: Deploy Frontend to Cloudflare Pages
+name: Deploy Frontends to Cloudflare Pages
 
 on:
   push:
     branches: [main]
     paths:
       - 'apps/web-frontend/**'
+      - 'apps/porcelain-frontend/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'turbo.json'
       - '.github/workflows/publish.yml'
   workflow_dispatch:
 
@@ -44,14 +49,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Build frontend
-        run: pnpm build:frontend
+      - name: Build frontends
+        run: pnpm build:frontends
 
-      # Run a build step here if your project requires
-      - name: Cloudflare Pages GitHub Action
+      - name: Deploy legacy frontend
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy ./apps/web-frontend/dist --project-name=gameevent-frontend
+          quiet: false
+
+      - name: Deploy porcelain frontend
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy ./apps/porcelain-frontend/dist --project-name=gameevent-porcelain
           quiet: false

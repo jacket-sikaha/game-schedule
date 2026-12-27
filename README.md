@@ -2,7 +2,8 @@
 
 > 多游戏活动日历聚合器。Cloudflare Worker 统一接入游戏官网、Wiki 和社区 API，将活动整理为日历视图展示。
 
-[![demo](https://img.shields.io/badge/demo-online-4FC08D)](https://gameevent-frontend.pages.dev/)
+[![青花瓷主题](https://img.shields.io/badge/青花瓷-ge.lee--sikaha.cloudns.ch-4FC08D)](https://ge.lee-sikaha.cloudns.ch/)
+[![旧版页面](https://img.shields.io/badge/旧版-gameevent--frontend.pages.dev-4FC08D)](https://gameevent-frontend.pages.dev/)
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/jacket-sikaha/game-schedule)
 
@@ -10,7 +11,7 @@
 
 ## 项目概览
 
-- 前端使用 React + Vite，部署在 Cloudflare Pages。
+- 前端使用 React + Vite，包含 `apps/web-frontend`（旧版）和 `apps/porcelain-frontend`（青花瓷主题）两个独立站点，分别部署在 Cloudflare Pages。
 - 后端使用 Cloudflare Workers，提供 JSON API、单游戏 iCal 订阅和远程 MCP 服务。
 - 常规游戏由 Worker 直接访问上游接口。FGO 和闪耀！优俊少女通过独立的 Vercel Next.js 代理访问 Bilibili，因为部分上游会屏蔽 Cloudflare 出口 IP。
 - Worker 使用官方 Workers Caching 缓存 JSON 响应。命中时由 Cloudflare 直接返回缓存。
@@ -31,7 +32,7 @@
 | 解析 | cheerio、正则与 HTML 文本提取 |
 | cron 代理 | Next.js 16、Vercel Functions |
 | 工程化 | pnpm 12、Turborepo、Vitest 4 |
-| 部署 | GitHub Actions 部署前端到 Cloudflare Pages；Worker 通过 Wrangler 部署 |
+| 部署 | GitHub Actions 分别部署两个前端到 Cloudflare Pages；Worker 通过 Wrangler 部署 |
 
 ## 架构概览
 
@@ -287,6 +288,12 @@ pnpm build
 # 构建前端
 pnpm build:frontend
 
+# 构建青花瓷前端
+pnpm build:porcelain
+
+# 构建两个前端
+pnpm build:frontends
+
 # 对 Worker 执行 dry-run
 pnpm --filter @game-calendar/cloudflare-backend build
 
@@ -307,6 +314,11 @@ game-schedule/
 │   │   │   ├── pages/                # 各游戏页面
 │   │   │   ├── services/             # Worker API 基础地址
 │   │   │   └── utils/                # 菜单、路由、请求工具
+│   │   └── vite.config.ts
+│   │
+│   ├── porcelain-frontend/           # 青花瓷主题 React + Vite SPA
+│   │   ├── src/
+│   │   ├── public/
 │   │   └── vite.config.ts
 │   │
 │   └── cloudflare-backend/           # Cloudflare Workers API
@@ -383,7 +395,12 @@ pnpm turbo run test --filter="@game-calendar/cloudflare-backend"
 
 当前前端工作区的 `test` 脚本仍是占位命令，实际的自动化测试主要集中在 Worker 后端。
 
-GitHub Actions 的测试任务在 Node 20 和 Node 22 上运行，并上传覆盖率报告。前端发布任务使用 Node 22，将 `apps/web-frontend/dist` 部署到 Cloudflare Pages。
+GitHub Actions 的测试任务在 Node 20 和 Node 22 上运行，并上传覆盖率报告。前端发布任务使用 Node 22，先统一构建两个前端，再分别部署：
+
+| 前端目录 | Cloudflare Pages 项目 | 访问地址 |
+| --- | --- | --- |
+| `apps/porcelain-frontend` | `gameevent-porcelain` | https://ge.lee-sikaha.cloudns.ch/ |
+| `apps/web-frontend` | `gameevent-frontend` | https://gameevent-frontend.pages.dev/ |
 
 ## 开发记录
 

@@ -6,7 +6,10 @@ import { withHeader } from './edge-cache';
 export { runBatch } from './batch';
 export type { BatchFailure, BatchOptions, BatchResult } from './batch';
 export { fetchJson, fetchUpstream } from './http';
+export { createImageProxyHandler } from './image-proxy';
+export type { ImageProxyOptions } from './image-proxy';
 export {
+	applyImageCachePolicy,
 	applyWorkerCachePolicy,
 	EDGE_CACHE_CONTROL_HEADER,
 	shouldUseWorkerCache,

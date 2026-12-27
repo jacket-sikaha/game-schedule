@@ -5,7 +5,7 @@ tags:
   - operations
   - runbook
 created: 2026-11-30
-updated: 2026-12-16
+updated: 2026-12-27
 ---
 
 # 运行与排障手册
@@ -134,6 +134,19 @@ Workflow 的 job 超时为 20 分钟，单游戏最多 3 次尝试，避免重�
 5. 用未缓存的 `/ics/<game>?cachebust=...` 请求验证 KV 读取。
 6. 用 ETag 条件请求验证 304。
 7. 请求 `/starrail`、`/endfield`，检查 `Cf-Cache-Status`、`Age`、状态码和 Worker Logs 中的超时情况。
+
+## Cloudflare Pages 双前端
+
+两个前端分别构建、分别发布，不能共用同一个 Pages 项目：
+
+| 前端 | Pages 项目 | 生产地址 |
+| --- | --- | --- |
+| 青花瓷主题 `apps/porcelain-frontend` | `gameevent-porcelain` | https://ge.lee-sikaha.cloudns.ch/ |
+| 旧版 `apps/web-frontend` | `gameevent-frontend` | https://gameevent-frontend.pages.dev/ |
+
+发布 workflow 会先执行 `pnpm build:frontends`，确认两个前端都构建成功后再依次部署。`ge.lee-sikaha.cloudns.ch` 的 CNAME 必须指向 `gameevent-porcelain.pages.dev`，不能再指向旧项目。
+
+如果本次改动包含 Worker 图片代理，必须先部署 Worker，再发布前端。否则前端生成的 `/mihoyo-img`、`/gamekee-img` 地址会返回 404。
 
 ## 相关
 

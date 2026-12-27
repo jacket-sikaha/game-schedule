@@ -1,7 +1,7 @@
 import EventCalendar from '@/components/EventCalendar';
 import type { CalendarActivity } from '@/components/EventCalendar/CalendarType';
 import Loading from '@/components/Loading';
-import { BACKEND_URL } from '@/services/note';
+import { BACKEND_URL, toMihoyoImageProxyUrl } from '@/services/note';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useState } from 'react';
@@ -15,11 +15,12 @@ function Zzz() {
     queryFn: () => axios(`${BACKEND_URL}/zzz`),
     onSuccess(data: any) {
       setEventData(
-        data?.data?.data?.filter(
-          (item: CalendarActivity) => {
-            return Boolean(item.start_time);
-          }
-        )
+        data?.data?.data
+          ?.filter((item: CalendarActivity) => Boolean(item.start_time))
+          .map((item: CalendarActivity) => ({
+            ...item,
+            banner: toMihoyoImageProxyUrl(item.banner)
+          }))
       );
     }
   });

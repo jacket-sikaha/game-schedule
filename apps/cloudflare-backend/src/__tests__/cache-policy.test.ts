@@ -9,6 +9,12 @@ describe('getCacheTtl', () => {
     }
   })
 
+  it('图片代理进入边缘缓存，但 ics 仍然旁路', () => {
+    expect(getCacheTtl('gamekee-img')).toBe(86400)
+    expect(getCacheTtl('mihoyo-img')).toBe(86400)
+    expect(getCacheTtl('ics/fgo')).toBe(0)
+  })
+
   it('endfield 按小时级轮询客户端对齐到 900s', () => {
     expect(getCacheTtl('endfield')).toBe(900)
   })

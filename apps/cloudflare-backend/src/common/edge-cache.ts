@@ -15,6 +15,9 @@ import { getCacheTtl } from './cache-policy';
 
 export const EDGE_CACHE_CONTROL_HEADER = 'Cloudflare-CDN-Cache-Control';
 
+/** 图片代理：目标 URL 在 query 中，不能像 JSON API 一样丢弃 query。 */
+export const IMAGE_CACHE_BYPASS_PATHS = new Set(['/gamekee-img', '/mihoyo-img']);
+
 /** 「上次成功」副本在过期后仍可兜底 24 小时。 */
 export const STALE_IF_ERROR_SECONDS = 86_400;
 
@@ -31,13 +34,30 @@ export const STALE_WHILE_REVALIDATE_SECONDS = 300;
  * 这样 `?cb=...` / `?cachebust=...` 不会产生无限缓存条目；host 本身不进入
  * Workers Caching 的 cache key。
  */
-export const workerCacheKey = (request: Request): string => new URL(request.url).pathname;
+export const workerCacheKey = (request: Request): string => {
+	const url = new URL(request.url);
+	if (IMAGE_CACHE_BYPASS_PATHS.has(url.pathname)) {
+		const target = url.searchParams.get('url');
+		if (target === null) return url.pathname;
+		try {
+			const parsedTarget = new URL(target);
+			parsedTarget.hash = '';
+			return `${url.pathname}?url=${encodeURIComponent(parsedTarget.toString())}`;
+		} catch {
+			return `${url.pathname}?url=${encodeURIComponent(target)}`;
+		}
+	}
+	return url.pathname;
+};
 
 /** 只有策略表里登记、且方法为 GET/HEAD 的请求才走缓存 entrypoint。 */
 export const shouldUseWorkerCache = (request: Request): boolean => {
 	const method = request.method.toUpperCase();
 	if (method !== 'GET' && method !== 'HEAD') return false;
-	const path = workerCacheKey(request).slice(1);
+	const { pathname } = new URL(request.url);
+	// 图片代理只注册了 GET；HEAD 若进缓存入口会在冷请求时落到 404 并被缓存。
+	if (IMAGE_CACHE_BYPASS_PATHS.has(pathname) && method !== 'GET') return false;
+	const path = pathname.slice(1);
 	return getCacheTtl(path) > 0;
 };
 
@@ -61,7 +81,15 @@ export const applyWorkerCachePolicy = async (
 	response: Response,
 	request: Request,
 ): Promise<Response> => {
-	const path = workerCacheKey(request).slice(1);
+	const { pathname } = new URL(request.url);
+	// 图片代理已在路由内设置二进制响应头；这里不能按 JSON 策略改写或读取 body。
+	if (IMAGE_CACHE_BYPASS_PATHS.has(pathname)) {
+		return response.status >= 200 && response.status < 300
+			? response
+			: disableCaching(response);
+	}
+
+	const path = pathname.slice(1);
 	const ttl = getCacheTtl(path);
 	if (ttl <= 0) return response;
 
@@ -96,6 +124,19 @@ export const applyWorkerCachePolicy = async (
 	// Cloudflare-CDN-Cache-Control 单独设置 TTL，并对浏览器隐藏该头。
 	// 不要用 s-maxage / must-revalidate / proxy-revalidate：它们会禁用 stale-if-error。
 	response.headers.set('Cache-Control', 'public, max-age=0');
+	response.headers.set(
+		EDGE_CACHE_CONTROL_HEADER,
+		`public, max-age=${ttl}, stale-while-revalidate=${STALE_WHILE_REVALIDATE_SECONDS}, stale-if-error=${STALE_IF_ERROR_SECONDS}`,
+	);
+	return response;
+};
+
+/** 图片响应：浏览器和边缘都允许按 TTL 缓存。 */
+export const applyImageCachePolicy = (response: Response, ttl: number): Response => {
+	response.headers.set(
+		'Cache-Control',
+		`public, max-age=${ttl}, stale-while-revalidate=${STALE_WHILE_REVALIDATE_SECONDS}, stale-if-error=${STALE_IF_ERROR_SECONDS}`,
+	);
 	response.headers.set(
 		EDGE_CACHE_CONTROL_HEADER,
 		`public, max-age=${ttl}, stale-while-revalidate=${STALE_WHILE_REVALIDATE_SECONDS}, stale-if-error=${STALE_IF_ERROR_SECONDS}`,

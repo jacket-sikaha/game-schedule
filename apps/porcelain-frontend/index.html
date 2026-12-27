@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="青花瓷主题的多游戏活动日历，展示 UTC+8 时区下连续 28 天的活动档期与单游戏 iCal 订阅。"
+    />
+    <meta name="theme-color" content="#efece3" />
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem("gebc-color-theme");
+          var dark = saved
+            ? saved === "dark"
+            : window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", dark ? "#061426" : "#efece3");
+        } catch (error) {}
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="/assets/genshin-icon.png" />
+    <link
+      rel="preconnect"
+      href="https://sdk-webstatic.mihoyo.com"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/jetbrains-mono-500.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <title>青花瓷 · 游戏活动日历</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

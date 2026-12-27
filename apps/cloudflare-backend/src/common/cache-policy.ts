@@ -28,6 +28,8 @@ const TTL_SECONDS: Record<string, number> = {
 	ak: 900,
 	mc: 900,
 	pns: 900,
+	'gamekee-img': 86_400,
+	'mihoyo-img': 86_400,
 };
 
 /** 返回该路径的边缘缓存 TTL（秒），0 表示不走缓存。 */

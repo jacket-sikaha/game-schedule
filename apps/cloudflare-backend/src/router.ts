@@ -2,7 +2,12 @@ import { AutoRouter, error, IRequest, json, StatusError } from 'itty-router';
 import { getAKEventWithDetailTime } from './Arknights/util';
 import { BAData } from './ba/DataType';
 import { handleBAData } from './ba/util';
-import { applyWorkerCachePolicy, CalendarActivityResult, fetchJson } from './common';
+import {
+	applyWorkerCachePolicy,
+	CalendarActivityResult,
+	createImageProxyHandler,
+	fetchJson,
+} from './common';
 import { getFGOEventWithDetailTime, getImgBanner } from './fgo/util';
 import { GamekeeData } from './gamekee/DataType';
 import { handleGamekeeEvent } from './gamekee/util';
@@ -20,6 +25,36 @@ export type CFArgs = [Env, ExecutionContext];
 
 /** 上游单次请求超过该时间就终止，避免异常长尾拖住请求；交给上层/缓存兜底。 */
 const STARRAIL_UPSTREAM_TIMEOUT_MS = 10_000;
+const GAMEKEE_IMAGE_ALLOWED_HOSTS = new Set([
+	'cdnimg-v2.gamekee.com',
+	'cdnimg.gamekee.com',
+]);
+const MIHOYO_IMAGE_ALLOWED_HOSTS = new Set([
+	'sdk-webstatic.mihoyo.com',
+	'webstatic.mihoyo.com',
+]);
+const MIHOYO_IMAGE_DIRECT_TIMEOUT_MS = 4_000;
+const IMAGE_PROXY_FALLBACK_TIMEOUT_MS = 6_000;
+
+const gamekeeImageProxy = createImageProxyHandler({
+	allowedHosts: GAMEKEE_IMAGE_ALLOWED_HOSTS,
+	label: 'Gamekee',
+	cacheTtlSeconds: 86_400,
+	referer: 'https://www.gamekee.com/',
+});
+
+const mihoyoImageProxy = createImageProxyHandler({
+	allowedHosts: MIHOYO_IMAGE_ALLOWED_HOSTS,
+	label: 'miHoYo',
+	cacheTtlSeconds: 86_400,
+	timeoutMs: MIHOYO_IMAGE_DIRECT_TIMEOUT_MS,
+	preferFallback: true,
+	fallback: {
+		createUrl: (target) =>
+			new URL(`https://wsrv.nl/?url=${encodeURIComponent(target.toString())}`),
+		timeoutMs: IMAGE_PROXY_FALLBACK_TIMEOUT_MS,
+	},
+});
 
 const router = AutoRouter<IRequest, CFArgs>({
 	// 缓存策略只负责响应头；CORS / X-Edge-Ingress 留在未缓存的 gateway。
@@ -235,20 +270,9 @@ router
 		}
 	})
 
-	.post('/gamekee-img', async (req) => {
-		try {
-			const { url } = (await req.json()) as { url: string };
-			const res = await fetch(url, {
-				headers: {
-					Referer: 'https://www.gamekee.com/',
-				},
-			});
-			const data = await res.blob();
-			return new Response(data);
-		} catch (error: any) {
-			throw new StatusError(500, error.message);
-		}
-	})
+	.get('/gamekee-img', gamekeeImageProxy)
+
+	.get('/mihoyo-img', mihoyoImageProxy)
 
 	.get('/imgfromhtml', async (_) => {
 		try {

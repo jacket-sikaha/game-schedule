@@ -3,7 +3,7 @@ import type { CalendarActivity } from '@/components/EventCalendar/CalendarType';
 import Loading from '@/components/Loading';
 import {
   BACKEND_URL,
-  GAMEKEE_IMG_URL
+  toGamekeeImageProxyUrl
 } from '@/services/note';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -27,10 +27,7 @@ function Nikke() {
           })
           .map((item: CalendarActivity) => ({
             ...item,
-            banner: item.banner?.replace(
-              'cdnimg-v2.gamekee.com',
-              GAMEKEE_IMG_URL
-            )
+            banner: toGamekeeImageProxyUrl(item.banner)
           }))
       );
     }
