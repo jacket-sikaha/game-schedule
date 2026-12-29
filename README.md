@@ -2,8 +2,7 @@
 
 > 多游戏活动日历聚合器。Cloudflare Worker 统一接入游戏官网、Wiki 和社区 API，将活动整理为日历视图展示。
 
-[![青花瓷主题](https://img.shields.io/badge/青花瓷-ge.lee--sikaha.cloudns.ch-4FC08D)](https://ge.lee-sikaha.cloudns.ch/)
-[![旧版页面](https://img.shields.io/badge/旧版-gameevent--frontend.pages.dev-4FC08D)](https://gameevent-frontend.pages.dev/)
+[![青花瓷主题](https://img.shields.io/badge/青花瓷-ge.lee--sikaha.cloudns.ch-4FC08D)](https://ge.lee-sikaha.cloudns.ch/) [![旧版页面](https://img.shields.io/badge/旧版-ge.sikaha.dpdns.org-4FC08D)](https://ge.sikaha.dpdns.org/)
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/jacket-sikaha/game-schedule)
 
@@ -116,12 +115,14 @@ interface CalendarActivity {
 | 明日方舟：终末地 | `/endfield` | `GET /endfield` |
 | 异环 | `/nte` | `GET /nte` |
 | 闪耀！优俊少女 | `/umamusume` | `GET /umamusume` |
+| 火影忍者手游 | `/naruto` | `GET /naruto` |
+| 燕云十六声 | `/yanyun` | `GET /yanyun` |
 
-公主连结保留原有 `/pcr` JSON API 和前端页面。MCP 服务覆盖其余 14 个游戏。
+公主连结保留原有 `/pcr` JSON API 和前端页面。MCP 服务覆盖其余 16 个游戏。
 
 ## 功能特性
 
-- [x] 支持 15 个游戏页面：公主连结、原神、星穹铁道、绝区零、FGO、明日方舟、鸣潮、战双帕弥什、蔚蓝档案（国服和日服）、NIKKE、尘白禁区、终末地、异环、闪耀！优俊少女。
+- [x] 支持 17 个游戏页面：公主连结、原神、星穹铁道、绝区零、FGO、明日方舟、鸣潮、战双帕弥什、蔚蓝档案（国服和日服）、NIKKE、尘白禁区、终末地、异环、闪耀！优俊少女、火影忍者手游、燕云十六声。
 - [x] 提供只读远程 MCP 服务，支持 `list_games` 和 `get_events` 两个工具。
 - [x] 自动提取和预览活动 Banner。
 - [x] 生成活动详情链接。
@@ -333,9 +334,11 @@ game-schedule/
 │       │   ├── fgo/                  # FGO（通过 cron 代理）
 │       │   ├── gamekee/              # Gamekee 数据源
 │       │   ├── kuro-game/            # 鸣潮、战双
+│       │   ├── naruto/               # 火影忍者手游（腾讯 WMP 公告）
 │       │   ├── nte/                  # 异环
 │       │   ├── snowbreak/            # 尘白禁区
 │       │   ├── umamusume/            # 闪耀！优俊少女（通过 cron 代理）
+│       │   ├── yanyun/               # 燕云十六声（官网新闻 HTML）
 │       │   ├── zzz/                  # 绝区零
 │       │   ├── index.ts              # gateway、ActivityCache、ActivityDirect 入口
 │       │   └── router.ts             # 游戏路由、iCal 路由和 MCP 路由
@@ -400,7 +403,7 @@ GitHub Actions 的测试任务在 Node 20 和 Node 22 上运行，并上传覆�
 | 前端目录 | Cloudflare Pages 项目 | 访问地址 |
 | --- | --- | --- |
 | `apps/porcelain-frontend` | `gameevent-porcelain` | https://ge.lee-sikaha.cloudns.ch/ |
-| `apps/web-frontend` | `gameevent-frontend` | https://gameevent-frontend.pages.dev/ |
+| `apps/web-frontend` | `gameevent-frontend` | https://ge.sikaha.dpdns.org/ |
 
 ## 开发记录
 

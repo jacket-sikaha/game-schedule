@@ -25,6 +25,7 @@ tags:
 - [[01-Engineering/vitest-integration-summary|Vitest 接入总结]]
 - [[02-Research/ical-feasibility|iCal 订阅可行性分析]]
 - [[02-Research/nte-announcement-sources|异环公告数据源调研]]
+- [[02-Research/naruto-yanyun-official-sources|火影忍者手游 / 燕云十六声官方活动源与适配器]]
 - [[02-Research/genshin-starrail-official-sources|原神 / 星穹铁道官方活动数据源调研]]
 - [[02-Research/gamekee-image-proxy|Gamekee 图片代理可行性]]
 - [[02-Research/mihoyo-image-proxy|miHoYo 图片代理与回退]]

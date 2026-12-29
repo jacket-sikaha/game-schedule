@@ -32,6 +32,13 @@
   transition: all 0.6s ease;
 }
 
+/* 移动端（<768px）：卡片不再被 26rem 最小宽度撑出屏幕；抽屉仍是原来的 18rem ↔ 3rem 折叠，展开宽度随视口收缩 */
+@media (max-width: 767px) {
+  .Slide {
+    width: min(18rem, 50%);
+  }
+}
+
 .activityList {
   overflow-wrap: break-word; /* 强制换行.不然文字超过宽度就有滚动条 */
   opacity: 1;

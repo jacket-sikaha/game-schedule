@@ -178,7 +178,8 @@ export default function ResponsiveDrawer(props: Props) {
         sx={{
           flexGrow: 1,
           minWidth: 0,
-          p: 3,
+          px: { xs: 0, sm: 3 },
+          py: 3,
           width: { sm: `calc(100% - ${drawerWidth}px)` },
           paddingTop: 8,
         }}

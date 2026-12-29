@@ -57,6 +57,15 @@ KV 快照 TTL 为 24 小时（`ICS_KV_TTL_SECONDS`）。新鲜度由 Actions 每
 
 ## Workers Caching 检查
 
+### 调试头：X-Cache-Layer
+
+gateway（`exports.default`）在 CORS / `X-Edge-Ingress` 之后给每个响应补 `X-Cache-Layer: ActivityCache | ActivityDirect`，标注这条请求被转发到了哪个出口（`src/index.ts` 的 `decorateResponse`）：
+
+- `ActivityCache`：开启了 Workers Caching 的出口。GET/HEAD 且路由 TTL > 0 的请求走这里；边缘缓存命中时该出口的 `fetch` 不会执行，客户端看到的是平台返回的缓存响应 + gateway 补的头。
+- `ActivityDirect`：非缓存出口。`/ics/*`、未知路由 404、POST 等走这里。
+
+验证用法：`curl -sI https://…/naruto | findstr /i x-cache-layer`。该头只说明出口类型；边缘命中与否仍看 `Cf-Cache-Status`，两者叠加才是完整链路（`X-Cache-Layer: ActivityCache` + `Cf-Cache-Status: HIT` = 边缘缓存直接返回）。
+
 查看响应头里的 `Cf-Cache-Status` 和 `Age`：
 
 - `HIT` 表示直接使用缓存。
@@ -142,9 +151,13 @@ Workflow 的 job 超时为 20 分钟，单游戏最多 3 次尝试，避免重�
 | 前端 | Pages 项目 | 生产地址 |
 | --- | --- | --- |
 | 青花瓷主题 `apps/porcelain-frontend` | `gameevent-porcelain` | https://ge.lee-sikaha.cloudns.ch/ |
-| 旧版 `apps/web-frontend` | `gameevent-frontend` | https://gameevent-frontend.pages.dev/ |
+| 旧版 `apps/web-frontend` | `gameevent-frontend` | https://ge.sikaha.dpdns.org/ |
 
 发布 workflow 会先执行 `pnpm build:frontends`，确认两个前端都构建成功后再依次部署。`ge.lee-sikaha.cloudns.ch` 的 CNAME 必须指向 `gameevent-porcelain.pages.dev`，不能再指向旧项目。
+
+`ge.sikaha.dpdns.org` 是旧版 `apps/web-frontend`（Pages 项目 `gameevent-frontend`）的自定义域名。`sikaha.dpdns.org` 这个 zone 的公共 NS 是 `hal.ns.cloudflare.com` / `magali.ns.cloudflare.com`，整域托管在 Cloudflare，不需要任何 ClouDNS 侧的按子域 NS 委派：在 zone `sikaha.dpdns.org` 建 `CNAME ge -> gameevent-frontend.pages.dev`（Proxied，橙色云），再在 Pages 项目的 Custom domains 里加 `ge.sikaha.dpdns.org`，等状态变 active 即可。此前的 `oldge.lee-sikaha.cloudns.ch` 已下线：Pages 自定义域与 CORS 白名单已移除，Cloudflare DNS 里的 `oldge` CNAME 记录也已删除；`lee-sikaha.cloudns.ch` 的权威 DNS 仍是 ClouDNS（`ns51~ns54.cloudns.net`），其 `* CNAME dns.lee-sikaha.cloudns.ch` 通配会劫持未单独委派的子域，Cloudflare 侧记录对公共解析不可见，Pages 验证一直报 `CNAME record not set`、访问 522；该域下只有 `ge`、`gebc`、`dns` 这类在 ClouDNS 单独加过 NS 记录（`amber.ns.cloudflare.com` / `chris.ns.cloudflare.com`）的名字能走通。`gee.lee-sikaha.cloudns.ch` 曾指向旧项目，Pages 侧已 deactivated，不再作为入口。
+
+新增或更换前端访问域名时，必须把新 origin（`https://<域名>`）加进 `apps/cloudflare-backend/src/common/cors.ts` 的 `origin` 白名单并重新部署 Worker `gebackend`，否则页面能打开，但 JSON API 响应不带 `Access-Control-Allow-Origin`，浏览器会拦截请求。
 
 如果本次改动包含 Worker 图片代理，必须先部署 Worker，再发布前端。否则前端生成的 `/mihoyo-img`、`/gamekee-img` 地址会返回 404。
 

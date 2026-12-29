@@ -214,14 +214,14 @@ ${showActivityOverview ? "Slide" : "Slide collapsed"}`}
   return (
     <>
       <div
-        className="flex min-w-[26rem] border rounded-lg max-h-[30rem] min-h-[450px]"
+        className="mx-auto flex w-full min-w-0 border rounded-lg max-h-[30rem] min-h-[450px] md:min-w-[26rem]"
         style={{ ...style }}
       >
         {/* 活动概览列表 */}
         {eventOverview}
 
         {/* 日历日程显示 */}
-        <div className="flex-1 p-5 border flex flex-col">
+        <div className="flex-1 min-w-0 p-5 border flex flex-col">
           <nav className="flex justify-between items-center">
             <div
               className="cursor-pointer"
