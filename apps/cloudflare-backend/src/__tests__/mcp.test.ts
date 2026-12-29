@@ -98,8 +98,8 @@ afterEach(() => {
 });
 
 describe('MCP games', () => {
-	it('复用 iCal 的 14 个游戏名单并排除 pcr', () => {
-		expect(MCP_GAMES).toHaveLength(14);
+	it('复用 iCal 的 16 个游戏名单并排除 pcr', () => {
+		expect(MCP_GAMES).toHaveLength(16);
 		expect(MCP_GAMES[0]).toEqual({ key: 'genshin', name: '原神', timezone: 'Asia/Shanghai' });
 		expect(MCP_GAMES.map((game) => game.key)).not.toContain('pcr');
 		expect(MCP_GAME_KEYS_TEXT).toContain('genshin（原神）');
@@ -110,6 +110,9 @@ describe('MCP games', () => {
 		expect(resolveGameKey('  ba-jp ')).toBe('ba-jp');
 		expect(resolveGameKey('星穹铁道')).toBe('starrail');
 		expect(resolveGameKey(' 原神 ')).toBe('genshin');
+		expect(resolveGameKey('NARUTO')).toBe('naruto');
+		expect(resolveGameKey('火影忍者手游')).toBe('naruto');
+		expect(resolveGameKey('燕云十六声')).toBe('yanyun');
 		expect(resolveGameKey('')).toBeUndefined();
 		expect(resolveGameKey('pcr')).toBeUndefined();
 		expect(resolveGameKey('unknown-game')).toBeUndefined();
@@ -276,14 +279,14 @@ describe('MCP HTTP handler', () => {
 		expect(getEvents.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
 	});
 
-	it('list_games 返回 14 个游戏和时区', async () => {
+	it('list_games 返回 16 个游戏和时区', async () => {
 		const env = makeEnv();
 		const { response, rpc } = await callTool('list_games', {}, env);
 		expect(response.status).toBe(200);
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		const payload = JSON.parse(rpc.result.content[0].text);
 		expect(payload.timezone).toBe('Asia/Shanghai');
-		expect(payload.games).toHaveLength(14);
+		expect(payload.games).toHaveLength(16);
 		expect(payload.games[0]).toEqual({ key: 'genshin', name: '原神', timezone: 'Asia/Shanghai' });
 	});
 

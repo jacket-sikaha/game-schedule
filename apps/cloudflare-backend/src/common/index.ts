@@ -9,6 +9,7 @@ export { fetchJson, fetchUpstream } from './http';
 export { createImageProxyHandler } from './image-proxy';
 export type { ImageProxyOptions } from './image-proxy';
 export {
+	cacheLayerOf,
 	applyImageCachePolicy,
 	applyWorkerCachePolicy,
 	EDGE_CACHE_CONTROL_HEADER,

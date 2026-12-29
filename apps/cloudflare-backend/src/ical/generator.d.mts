@@ -12,7 +12,9 @@ export type IcsGameKey =
 	| 'cbjq'
 	| 'endfield'
 	| 'nte'
-	| 'umamusume';
+	| 'umamusume'
+	| 'naruto'
+	| 'yanyun';
 
 export const ICS_GAME_KEYS: readonly IcsGameKey[];
 export const GAME_LABELS: Record<IcsGameKey, string>;

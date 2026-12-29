@@ -25,7 +25,11 @@ const decorateResponse = (response: Response, request: Request): Response => {
 	const corsResponse = corsify(response, request);
 	const ingress =
 		(request as Request & { cf?: { colo?: string } }).cf?.colo ?? 'unknown';
-	return withHeader(corsResponse, 'X-Edge-Ingress', ingress);
+	const withIngress = withHeader(corsResponse, 'X-Edge-Ingress', ingress);
+	// 缓存出口标注：让外部验证能区分这条请求经 gateway 转发到哪个出口。
+	// 只标注出口类型，不带任何内部值，可安全对公网暴露。
+	const cacheLayer = shouldUseWorkerCache(request) ? 'ActivityCache' : 'ActivityDirect';
+	return withHeader(withIngress, 'X-Cache-Layer', cacheLayer);
 };
 
 /**

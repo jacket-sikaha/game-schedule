@@ -10,6 +10,8 @@ import { getPunishingEvent, getWutheringWavesEvent } from '@/kuro-game/util';
 import { getNteEventData } from '@/nte/util';
 import { getSnowBreakEventData } from '@/snowbreak/util';
 import { getUmamusumeEventData } from '@/umamusume/util';
+import { getNarutoEventData } from '@/naruto/util';
+import { getYanyunEventData } from '@/yanyun/util';
 import { getZzzEventData } from '@/zzz/util';
 import { getGenshinCalendarPayload, type GenshinPayloadOptions } from '@/genshin/announcement';
 import {
@@ -106,6 +108,10 @@ export const loadGamePayload = async (
 			return getNteEventData(env.VITE_NTE_API);
 		case 'umamusume':
 			return getUmamusumeEventData(env.VITE_UMAMUSUME_API);
+		case 'naruto':
+			return getNarutoEventData();
+		case 'yanyun':
+			return getYanyunEventData();
 	}
 };
 

@@ -13,6 +13,8 @@ export const ICS_GAME_KEYS = [
 	'endfield',
 	'nte',
 	'umamusume',
+	'naruto',
+	'yanyun',
 ];
 
 export const ICS_NAMESPACE = 'ics:v1';
@@ -45,6 +47,8 @@ export const GAME_LABELS = {
 	endfield: '明日方舟：终末地',
 	nte: '异环',
 	umamusume: '闪耀！优俊少女',
+	naruto: '火影忍者手游',
+	yanyun: '燕云十六声',
 };
 
 const normalizeUrl = (value) => {

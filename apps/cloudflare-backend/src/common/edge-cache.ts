@@ -61,6 +61,10 @@ export const shouldUseWorkerCache = (request: Request): boolean => {
 	return getCacheTtl(path) > 0;
 };
 
+/** gateway 出口判定：与 shouldUseWorkerCache 同一条件，导出别名供测试。 */
+export const cacheLayerOf = (request: Request): 'ActivityCache' | 'ActivityDirect' =>
+	shouldUseWorkerCache(request) ? 'ActivityCache' : 'ActivityDirect';
+
 const disableCaching = (response: Response): Response => {
 	// Workers Caching 会对没有 Cache-Control 的 200 响应套用 2 小时启发式缓存，
 	// 所以不能只是“不设置”，必须显式 no-store。

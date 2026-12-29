@@ -18,6 +18,8 @@ import { getGenshinCalendarPayload } from './genshin/announcement';
 import { getNteEventData } from './nte/util';
 import { getZzzEventData } from './zzz/util';
 import { getUmamusumeEventData } from './umamusume/util';
+import { getNarutoEventData } from './naruto/util';
+import { getYanyunEventData } from './yanyun/util';
 import { getIcsResponse, IcsEnv, isIcsGameKey } from './ical';
 import { handleMcpRequest } from './mcp/handler';
 
@@ -251,6 +253,30 @@ router
 			};
 		} catch (error: any) {
 			console.log('error:', error);
+			throw new StatusError(typeof error?.status === 'number' ? error.status : 500, error.message);
+		}
+	})
+
+	.get('/naruto', async (_, env, ctx): Promise<CalendarActivityResult> => {
+		try {
+			const data = await getNarutoEventData();
+			return {
+				code: 200,
+				data,
+			};
+		} catch (error: any) {
+			throw new StatusError(typeof error?.status === 'number' ? error.status : 500, error.message);
+		}
+	})
+
+	.get('/yanyun', async (_, env, ctx): Promise<CalendarActivityResult> => {
+		try {
+			const data = await getYanyunEventData();
+			return {
+				code: 200,
+				data,
+			};
+		} catch (error: any) {
 			throw new StatusError(typeof error?.status === 'number' ? error.status : 500, error.message);
 		}
 	})

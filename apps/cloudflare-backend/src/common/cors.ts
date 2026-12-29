@@ -10,6 +10,7 @@ const { preflight, corsify } = cors({
 		'https://d7b65e5b.gameevent-frontend.pages.dev',
 		'https://gameevent.sikara.asia',
 		'https://ge.lee-sikaha.cloudns.ch',
+		'https://ge.sikaha.dpdns.org',
 	],
 });
 

@@ -25,6 +25,8 @@ const TTL_SECONDS: Record<string, number> = {
 	// 所以这里直接取 900s，去掉 Redis 后新鲜度契约不变。
 	fgo: 900,
 	umamusume: 900,
+	naruto: 900,
+	yanyun: 900,
 	ak: 900,
 	mc: 900,
 	pns: 900,

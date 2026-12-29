@@ -20,7 +20,7 @@ describe('getCacheTtl', () => {
   })
 
   it('重接口取 900s（与原 L2 的陈旧上界一致）', () => {
-    for (const route of ['fgo', 'umamusume', 'ak', 'mc', 'pns']) {
+    for (const route of ['fgo', 'umamusume', 'naruto', 'yanyun', 'ak', 'mc', 'pns']) {
       expect(getCacheTtl(route), route).toBe(900)
     }
   })
