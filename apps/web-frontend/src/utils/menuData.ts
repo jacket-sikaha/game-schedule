@@ -18,3 +18,5 @@ export const SnowBreak = lazy(() => import("@/pages/snow-break"));
 export const EndField = lazy(() => import("@/pages/end-field"));
 export const NTE = lazy(() => import("@/pages/nte"));
 export const Umamusume = lazy(() => import("@/pages/umamusume"));
+export const Naruto = lazy(() => import("@/pages/naruto"));
+export const Yanyun = lazy(() => import("@/pages/yanyun"));

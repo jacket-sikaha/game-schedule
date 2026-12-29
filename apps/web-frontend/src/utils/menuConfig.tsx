@@ -1,6 +1,8 @@
 import Pcr from '@/pages/Pcr';
 import NikkeIcon from '@/assets/nikke-cinderella.webp';
 import UmamusumeIcon from '@/assets/smartfalcon_01_thumb.webp';
+import NarutoIcon from '@/assets/naruto.png';
+import YanyunIcon from '@/assets/yanyun.png';
 import {
   Arknights,
   Ba,
@@ -15,7 +17,9 @@ import {
   StarRail,
   WutheringWaves,
   Zzz,
-  Umamusume
+  Umamusume,
+  Naruto,
+  Yanyun
 } from './menuData';
 
 export const menuList: menuItem[] = [
@@ -123,6 +127,20 @@ export const menuList: menuItem[] = [
     icalKey: 'umamusume',
     icon: UmamusumeIcon,
     element: <Umamusume />
+  },
+  {
+    name: '火影忍者手游',
+    path: '/naruto',
+    icalKey: 'naruto',
+    icon: NarutoIcon,
+    element: <Naruto />
+  },
+  {
+    name: '燕云十六声',
+    path: '/yanyun',
+    icalKey: 'yanyun',
+    icon: YanyunIcon,
+    element: <Yanyun />
   }
 
   // {

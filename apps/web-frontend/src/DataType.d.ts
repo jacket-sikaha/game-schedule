@@ -12,7 +12,9 @@ declare type IcsGameKey =
   | 'cbjq'
   | 'endfield'
   | 'nte'
-  | 'umamusume';
+  | 'umamusume'
+  | 'naruto'
+  | 'yanyun';
 
 declare type menuItem = {
   name: string;
