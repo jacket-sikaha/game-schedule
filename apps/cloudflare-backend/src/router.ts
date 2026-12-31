@@ -21,6 +21,7 @@ import { getUmamusumeEventData } from './umamusume/util';
 import { getNarutoEventData } from './naruto/util';
 import { getYanyunEventData } from './yanyun/util';
 import { getIcsResponse, IcsEnv, isIcsGameKey } from './ical';
+import { getPcrResponse, type PcrEnv } from './pcr';
 import { handleMcpRequest } from './mcp/handler';
 
 export type CFArgs = [Env, ExecutionContext];
@@ -64,18 +65,8 @@ const router = AutoRouter<IRequest, CFArgs>({
 });
 
 router
-	// GET todos - just return some data!
-	.get('/todos', (_, env, ctx) => env.VITE_PCR_API)
-
-	.get('/pcr', async (_, env, ctx): Promise<CalendarActivityResult> => {
-		try {
-			// const response = await fetch(env.VITE_PCR_API);
-			// const data: any = await response.json();
-			return { code: 200, data: [] };
-		} catch (error: any) {
-			throw new StatusError(500, error.message);
-		}
-	})
+	// /pcr：只读 KV 快照（pcr:v1:snapshot），由 GitHub Actions 定时刷新。
+	.get('/pcr', (_, env) => getPcrResponse(env as PcrEnv))
 
 	.get('/genshin', async (_, env, ctx): Promise<CalendarActivityResult> => {
 		try {

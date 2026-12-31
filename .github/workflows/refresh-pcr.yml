@@ -1,0 +1,57 @@
+name: Refresh PCR Snapshot
+
+on:
+  schedule:
+    # GitHub Actions uses UTC. The cadence is every 2 hours.
+    # 避开整点，UTC 每 2 小时运行一次
+    - cron: '43 */2 * * *'
+  push:
+    # 抓取脚本、解析器或 workflow 自身变更时立即刷新，不等下一个 cron。
+    paths:
+      - .github/workflows/refresh-pcr.yml
+      - apps/cloudflare-backend/scripts/refresh-pcr.mjs
+      - apps/cloudflare-backend/src/pcr/**
+  workflow_dispatch:
+
+concurrency:
+  group: refresh-pcr-snapshot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Preferred: a dedicated token with Workers KV Storage: Edit.
+      # The old Pages token is kept as a fallback while migrating.
+      ICS_CLOUDFLARE_API_TOKEN: ${{ secrets.ICS_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ICS_KV_NAMESPACE_ID: ${{ secrets.ICS_KV_NAMESPACE_ID }}
+      PCR_WINDOW_DAYS: '90'
+      PCR_DETAIL_DELAY_MS: '2600'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            **/pnpm-lock.yaml
+            package.json
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Refresh PCR snapshot
+        run: pnpm --filter @game-calendar/cloudflare-backend pcr:refresh
