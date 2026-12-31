@@ -73,7 +73,7 @@ export const calculateEventPosition = (
   const temp = generateCalendarGrid(date);
   const eventsWithLevel = levelAssignment(events);
   // 一个活动对应一种颜色 尽量区分开
-  const colorMap = new Map<number, string>(
+  const colorMap = new Map<number | string, string>(
     events.map((item, i) => [item.id, rainbowColors[i % rainbowColors.length]])
   );
 

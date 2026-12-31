@@ -1,7 +1,7 @@
 import { Dayjs } from "dayjs";
 
 export declare interface CalendarActivity {
-  id: number;
+  id: number | string;
   title: string;
   start_time: string;
   end_time: string;
@@ -10,6 +10,9 @@ export declare interface CalendarActivity {
   range?: string;
   isEnd?: boolean;
   linkUrl?: string;
+  precision?: 'exact' | 'anchor' | 'date';
+  category?: string;
+  source?: string;
 }
 export declare interface CalendarProps {
   value: Dayjs;
@@ -18,7 +21,7 @@ export declare interface CalendarProps {
 }
 
 export declare interface CalendarWeekItem {
-  id: number;
+  id: number | string;
   title: string;
   start_time: string;
   end_time: string;

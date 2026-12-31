@@ -29,6 +29,7 @@ tags:
 - [[02-Research/genshin-starrail-official-sources|原神 / 星穹铁道官方活动数据源调研]]
 - [[02-Research/gamekee-image-proxy|Gamekee 图片代理可行性]]
 - [[02-Research/mihoyo-image-proxy|miHoYo 图片代理与回退]]
+- [[02-Research/pcr-bilibili-dynamic|PCR 接入 B 站官方动态]]
 
 ## 仓库入口
 

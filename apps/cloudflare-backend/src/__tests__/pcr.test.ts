@@ -16,7 +16,7 @@ import {
 	scanTimes,
 	titleOf,
 } from '../pcr/parser.mjs';
-import { getPcrResponse } from '../pcr/index';
+import { PCR_RESPONSE_WINDOW_DAYS, filterRecentPcrItems, getPcrResponse, parseBeijingTime } from '../pcr/index';
 import type { PcrEnv } from '../pcr/index';
 
 const utc = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -846,7 +846,15 @@ describe('PCR 解析器：多区间、锚点与跨年', () => {
 
 describe('getPcrResponse', () => {
 	const nowIso = '2026-12-30T00:00:00.000Z';
-	const items = [{ id: '9000000000000000400', title: '活动开启' }];
+	// 45 天响应窗口：夹具活动在 now（2026-12-30T00:00Z）时仍在进行，能通过过滤。
+	const items = [
+		{
+			id: '9000000000000000400',
+			title: '活动开启',
+			start_time: '2026-12-29 05:00',
+			end_time: '2027-01-05 04:59',
+		},
+	];
 
 	const makeEnv = (raw: string | null | Error) => {
 		const get =
@@ -954,5 +962,120 @@ describe('getPcrResponse', () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get('content-type')).toBe('application/json');
 		await expect(response.json()).resolves.toEqual({ code: 200, data: [] });
+	});
+});
+
+
+describe('PCR 响应窗口：最近 45 天', () => {
+	// now = 2026-12-31T00:00:00Z = 北京时间 2026-12-31 08:00；
+	// 45 天前的边界 = 2026-11-16T00:00:00Z = 北京时间 2026-11-16 08:00。
+	const nowMs = Date.parse('2026-12-31T00:00:00.000Z');
+	const item = (id: string, start: unknown, end: unknown) => ({
+		id,
+		title: `活动 ${id}`,
+		start_time: start,
+		end_time: end,
+	});
+
+	const call = async (list: unknown[], generatedAt = '2026-12-31T00:00:00.000Z', now = nowMs) => {
+		vi.spyOn(Date, 'now').mockReturnValue(now);
+		const raw = JSON.stringify({ generatedAt, items: list });
+		const env = { ICS_KV: { get: vi.fn().mockResolvedValue(raw) } } as unknown as PcrEnv;
+		const response = await getPcrResponse(env);
+		const body = (await response.json()) as { code: number; data: { id: string }[]; stale?: boolean };
+		return { response, body };
+	};
+
+	it('窗口常量是 45 天', () => {
+		expect(PCR_RESPONSE_WINDOW_DAYS).toBe(45);
+	});
+
+	it('北京时间字符串按 +08:00 解析为毫秒时间戳', () => {
+		expect(parseBeijingTime('2026-12-30 05:00')).toBe(Date.parse('2026-12-29T21:00:00Z'));
+		expect(parseBeijingTime('2026-11-16 00:00')).toBe(Date.parse('2026-11-15T16:00:00Z'));
+		expect(parseBeijingTime('2028-02-29 05:00')).toBe(Date.parse('2028-02-28T21:00:00Z'));
+		for (const bad of ['', '2026/12/30 05:00', '2026-12-30T05:00', '2026-12-30', '2026-13-01 00:00', '2026-12-30 24:00', '2026-12-30 05:60', '2026-02-31 05:00', '2026-04-31 05:00', undefined, null, 123]) {
+			expect(Number.isNaN(parseBeijingTime(bad as unknown))).toBe(true);
+		}
+	});
+
+	it('只返回 end_time 不早于 45 天前边界的条目，进行中与未来都保留', async () => {
+		const list = [
+			item('future', '2027-01-10 05:00', '2027-01-20 04:59'),
+			item('ongoing', '2026-10-01 05:00', '2026-12-30 04:59'),
+			item('recent-ended', '2026-12-01 05:00', '2026-12-10 04:59'),
+			item('boundary', '2026-11-10 05:00', '2026-11-16 08:00'),
+			item('just-expired', '2026-11-10 05:00', '2026-11-16 07:59'),
+			item('expired', '2026-10-01 05:00', '2026-11-01 04:59'),
+		];
+
+		const { response, body } = await call(list);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get('X-PCR-Stale')).toBeNull();
+		expect(body.code).toBe(200);
+		// 顺序保持快照原序（快照本身按 start_time 升序）
+		expect(body.data.map((x) => x.id)).toEqual(['future', 'ongoing', 'recent-ended', 'boundary']);
+	});
+
+	it('边界按北京时间判断：11-16 07:59 已出窗，11-16 08:00 仍在窗内', async () => {
+		const list = [
+			item('beijing-0759', '2026-11-01 05:00', '2026-11-16 07:59'),
+			item('beijing-0800', '2026-11-01 05:00', '2026-11-16 08:00'),
+		];
+
+		const { body } = await call(list);
+
+		// 若把北京时间误当 UTC 解析，beijing-0759 会错误地留在结果里（UTC 07:59 晚于边界 00:00Z）。
+		expect(body.data.map((x) => x.id)).toEqual(['beijing-0800']);
+	});
+
+	it('end_time 缺失、非字符串或格式不合法的条目一律不返回', async () => {
+		const list = [
+			{ id: 'no-end', title: '缺 end_time', start_time: '2026-12-30 05:00' },
+			{ id: 'no-fields', title: '旧夹具形状' },
+			item('bad-format', '2026-12-30 05:00', '2026/12/30 05:00'),
+			item('bad-type', '2026-12-30 05:00', 20261230),
+			item('bad-date', '2026-12-30 05:00', '2026-13-40 05:00'),
+			item('ok', '2026-12-30 05:00', '2026-12-31 04:59'),
+		];
+
+		const { body } = await call(list);
+
+		expect(body.data.map((x) => x.id)).toEqual(['ok']);
+	});
+
+	it('全部出窗时返回空 data，但保留快照头与 stale 标记', async () => {
+		const list = [item('expired', '2026-09-01 05:00', '2026-10-01 04:59')];
+
+		const { response, body } = await call(list, '2026-12-01T00:00:00.000Z');
+
+		expect(body).toEqual({ code: 200, data: [], stale: true });
+		expect(response.headers.get('X-PCR-Source-Refreshed-At')).toBe('2026-12-01T00:00:00.000Z');
+		expect(response.headers.get('X-PCR-Stale')).toBe('true');
+		// 不自己写 Cache-Control，交给 applyWorkerCachePolicy 按空 data 标 no-store
+		expect(response.headers.get('Cache-Control')).toBeNull();
+	});
+
+	it('窗口随请求时间滑动：同一份快照换 now 后结果不同', async () => {
+		const list = [item('a', '2026-12-01 05:00', '2026-12-20 04:59')];
+
+		const early = await call(list, '2026-12-31T00:00:00.000Z', Date.parse('2027-01-10T00:00:00Z'));
+		const late = await call(list, '2026-12-31T00:00:00.000Z', Date.parse('2027-02-10T00:00:00Z'));
+
+		expect(early.body.data.map((x) => x.id)).toEqual(['a']);
+		expect(late.body.data).toEqual([]);
+	});
+
+	it('filterRecentPcrItems 不修改入参且对非数组元素安全', () => {
+		const list = [item('a', '2026-12-30 05:00', '2026-12-31 04:59'), item('b', '2026-01-01 05:00', '2026-01-02 04:59')];
+		const snapshot = JSON.stringify(list);
+
+		const kept = filterRecentPcrItems(list, nowMs);
+
+		expect(kept.map((x) => x.id)).toEqual(['a']);
+		expect(kept[0]).toBe(list[0]);
+		expect(JSON.stringify(list)).toBe(snapshot);
+		expect(filterRecentPcrItems([null as unknown as { end_time?: unknown }], nowMs)).toEqual([]);
 	});
 });

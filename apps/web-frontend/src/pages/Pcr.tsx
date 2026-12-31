@@ -12,14 +12,9 @@ function Pcr() {
   const { isFetching } = useQuery({
     queryKey: ['pcr'],
     queryFn: () => axios(`${BACKEND_URL}/pcr`),
-    onSuccess(data: { data: any[] }) {
-      setEventData(
-        data?.data?.map((item: any) => ({
-          ...item,
-          start_time: item.startTime,
-          end_time: item.endTime
-        }))
-      );
+    onSuccess(data: { data: { data?: CalendarActivity[] } }) {
+      const list = data?.data?.data;
+      setEventData(Array.isArray(list) ? list : []);
     }
   });
   return (
